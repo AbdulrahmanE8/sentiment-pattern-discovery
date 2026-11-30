@@ -1,0 +1,15 @@
+{
+  "records_loaded": 50000,
+  "missing_rows": 0,
+  "duplicates_removed": 418,
+  "normalized_duplicates_removed": 6,
+  "records_after_cleaning": 49576,
+  "class_distribution": {
+    "0": 24695,
+    "1": 24881
+  },
+  "train_rows": 39660,
+  "test_rows": 9916,
+  "random_state": 42,
+  "test_size": 0.2
+}
