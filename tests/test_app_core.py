@@ -16,7 +16,7 @@ from sklearn.svm import LinearSVC
 
 import config
 import inference
-from patterns import discover_patterns
+from patterns import discover_patterns, is_filler
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TEXTS = ["great wonderful film", "loved it great", "wonderful acting loved",
@@ -80,6 +80,14 @@ class AppCoreTests(unittest.TestCase):
         self.assertEqual(df.loc["awful", "direction"], "negative")
         self.assertEqual(df.loc["great wonderful", "ngram"], "bigram")
         self.assertAlmostEqual(df.loc["great", "p_neg"], 0.0)
+
+    def test_filler_terms_keep_negation_and_sentiment_words(self):
+        self.assertTrue(is_filler("the"))
+        self.assertTrue(is_filler("and the"))
+        self.assertFalse(is_filler("not"))
+        self.assertFalse(is_filler("very"))
+        self.assertFalse(is_filler("not a"))
+        self.assertFalse(is_filler("the worst"))
 
 
 if __name__ == "__main__":

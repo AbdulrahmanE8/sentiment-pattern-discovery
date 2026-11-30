@@ -11,6 +11,7 @@ import streamlit as st
 
 import config
 import inference
+from patterns import is_filler
 
 st.set_page_config(page_title="Sentiment Pattern Discovery", page_icon=":material/insights:", layout="wide")
 
@@ -46,6 +47,17 @@ def direction_bars(df, value, label, top):
         color=alt.Color("direction:N", scale=DIRECTION_SCALE, legend=None),
         tooltip=[alt.Tooltip("term:N"), alt.Tooltip(f"{value}:Q", format=".4f"), *rates],
     ).properties(height=alt.Step(26))
+
+
+def hide_filler(df, column, key):
+    """'Hide filler terms' toggle (on by default). Display only: never touches features or the model."""
+    if not st.toggle("Hide filler terms", value=True, key=key,
+                     help="Hides stop words and bigrams made only of stop words. Negation and sentiment "
+                          "words (not, no, very, but…) always stay."):
+        return df
+    filler = df[column].map(is_filler)
+    st.caption(f"{filler.sum():,} hidden. Display only: the model still uses every term.")
+    return df[~filler]
 
 
 def direction_note():
@@ -121,7 +133,10 @@ with tab_words:
     else:
         contrib = result["contributions"].assign(
             direction=lambda d: d["contribution"].gt(0).map({True: "positive", False: "negative"}))
-        n = st.slider("Words per side", 5, 20, 10)
+        s1, s2 = st.columns([3, 1], gap="large")
+        n = s1.slider("Words per side", 5, 20, 10)
+        with s2:
+            contrib = hide_filler(contrib, "term", "filler_words")
         pos = contrib[contrib.contribution > 0].nlargest(n, "contribution")
         neg = contrib[contrib.contribution < 0].nsmallest(n, "contribution")
         c1, c2 = st.columns(2, gap="large")
@@ -144,11 +159,12 @@ with tab_patterns:
         pending("Discovered patterns", "notebook 06, once the TF-IDF and MI artifacts arrive")
     else:
         patterns = read_csv(config.PATTERNS)
-        f1, f2, f3 = st.columns([1, 1, 2], gap="medium")
+        f1, f2, f3, f4 = st.columns([1.25, 1.25, 1.5, 1], gap="medium")
         direction = f1.segmented_control("Direction", ["All", "positive", "negative"], default="All")
         ngram = f2.segmented_control("Type", ["All", "unigram", "bigram"], default="All")
         top_n = f3.slider("Top N by mutual information", 10, 100, 25, step=5)
-        view = patterns
+        with f4:
+            view = hide_filler(patterns, "feature", "filler_patterns")
         if direction and direction != "All":
             view = view[view.direction == direction]
         if ngram and ngram != "All":

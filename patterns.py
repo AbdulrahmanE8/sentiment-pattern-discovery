@@ -7,6 +7,8 @@ from comparing how often the term appears in positive vs negative reviews.
 import numpy as np
 import pandas as pd
 
+from src.preprocess import STOP_WORDS
+
 EPS = 1e-3  # smoothing for the rate ratio, so terms absent from one class stay finite
 
 
@@ -32,3 +34,13 @@ def discover_patterns(X_train, y_train, feature_names, mi_scores) -> pd.DataFram
         "ngram": np.where(names.str.contains(" "), "bigram", "unigram"),
         "support": np.asarray(present.mean(axis=0)).ravel(),
     }).sort_values("mi_score", ascending=False, ignore_index=True)
+
+
+def is_filler(term: str) -> bool:
+    """True for a unigram stop word or a bigram made only of stop words.
+
+    Uses the repo's STOP_WORDS, which already keeps negation and sentiment
+    words (not, no, very, but, ...), so "not" and "not good" are never filler.
+    Display only: the features and the model are unchanged.
+    """
+    return all(token in STOP_WORDS for token in term.split())
