@@ -11,7 +11,7 @@ import streamlit as st
 
 import config
 import inference
-from patterns import is_filler
+from patterns import is_filler, strength
 
 st.set_page_config(page_title="Sentiment Pattern Discovery", page_icon=":material/insights:", layout="wide")
 
@@ -126,6 +126,19 @@ with tab_predict:
                               help="Distance from the decision boundary. This model has no probabilities.")
                 st.metric("Known terms used", f"{result['n_terms']:,}", border=True,
                           help="Selected features found in this review after cleaning.")
+                if result["contributions"] is not None:
+                    terms = result["contributions"]
+                    if st.session_state.get("filler_words", True):  # same rule and toggle as Influential words
+                        terms = terms[~terms.term.map(is_filler)]
+                    with st.container(border=True):
+                        st.markdown("**Strongest terms in this review**")
+                        t1, t2 = st.columns(2)
+                        for col, side, color, title in (
+                                (t1, terms[terms.contribution > 0].nlargest(3, "contribution"), "green", "Toward positive"),
+                                (t2, terms[terms.contribution < 0].nsmallest(3, "contribution"), "orange", "Toward negative")):
+                            col.caption(title)
+                            col.markdown(" ".join(f":{color}-badge[{t}]" for t in side.term) or "—")
+                        st.caption("Full breakdown in the **Influential words** tab.")
             if result and result.get("truncated"):
                 st.caption(f"Only the first {inference.MAX_CHARS:,} characters were analyzed.")
 
@@ -149,17 +162,16 @@ with tab_words:
             contrib = hide_filler(contrib, "term", "filler_words")
         pos = contrib[contrib.contribution > 0].nlargest(n, "contribution")
         neg = contrib[contrib.contribution < 0].nsmallest(n, "contribution")
-        c1, c2 = st.columns(2, gap="large")
-        for col, part, title, top in ((c1, pos, "Pushes toward positive", True),
-                                      (c2, neg, "Pushes toward negative", False)):
-            with col, st.container(border=True):
-                st.subheader(title)
-                if part.empty:
-                    st.caption("No words on this side.")
-                else:
-                    direction_note()
-                    st.altair_chart(direction_bars(part, "contribution", "Contribution (TF-IDF × weight)", top),
-                                    width="stretch")
+        with st.container(border=True):
+            st.subheader("What pushed the prediction")
+            direction_note()
+            # One chart, one x-scale: bar lengths compare directly across the two sides.
+            both = pd.concat([pos, neg])
+            zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#8a94a6").encode(x="x:Q")
+            st.altair_chart(direction_bars(both, "contribution", "Contribution (TF-IDF × weight)", True) + zero,
+                            width="stretch")
+            if pos.empty or neg.empty:
+                st.caption(f"No terms push toward {'positive' if pos.empty else 'negative'} in this review.")
         with st.expander("All terms in this review"):
             st.dataframe(contrib.drop(columns="direction"), hide_index=True, width="stretch")
 
@@ -190,10 +202,11 @@ with tab_patterns:
         with right, st.container(border=True):
             st.subheader("Pattern table")
             # Type is left out: the filter above sets it and bigrams contain a space.
-            table = view[["feature", "direction", "mi_score", "p_pos", "p_neg"]]
+            table = view[["feature", "direction", "mi_score", "p_pos", "p_neg"]].assign(
+                strength=lambda d: strength(d.p_pos, d.p_neg))
             st.dataframe(
                 table.style.format({"mi_score": "{:.4f}", "p_pos": f"{{:{config.PCT_FMT}}}",
-                                    "p_neg": f"{{:{config.PCT_FMT}}}"}),
+                                    "p_neg": f"{{:{config.PCT_FMT}}}", "strength": "×{:.1f}"}),
                 hide_index=True, width="stretch", height=35 * (min(len(table), 25) + 1) + 3,
                 column_config={
                     "feature": st.column_config.TextColumn("Term", width=130),
@@ -203,6 +216,9 @@ with tab_patterns:
                                                            help="Share of positive training reviews containing the term"),
                     "p_neg": st.column_config.NumberColumn("In negative", width=90,
                                                            help="Share of negative training reviews containing the term"),
+                    "strength": st.column_config.NumberColumn(
+                        "Strength", width=80, help="How many times more often the term appears in its own "
+                                                   "direction: the larger of In positive / In negative and its inverse"),
                 })
 
         st.subheader("Word clouds")
@@ -225,16 +241,29 @@ with tab_results:
         metrics = [c for c in results.select_dtypes("number").columns if config.is_metric(c)]
         n_vocab = len(bundle.vectorizer.vocabulary_) if bundle and hasattr(bundle.vectorizer, "vocabulary_") else None
         by_k, baseline = config.split_results(results, n_vocab)
+        # The selected configuration comes from best_config.json (the CV choice), never from re-ranking results.
+        # Its scores: values stored in best_config.json, else the results row with that exact model and k.
         best_model, best_k = config.model_name(best.get("model", "—")), best.get("k")
         best_row = by_k[(by_k.model == best_model) & (by_k.k == best_k)]
+        base_row = baseline[baseline.model == best_model]
+
+        def best_score(m):
+            return best[m] if m in best else (best_row[m].iloc[0] if len(best_row) else None)
 
         # The model name gets a wider card so "Logistic Regression" fits at 1280 px.
         cols = st.columns([2] + [1] * (1 + min(len(metrics), 2)))
-        cols[0].metric("Best model", best_model, border=True)
-        cols[1].metric("Features (k)", f"{best_k:,}" if isinstance(best_k, int) else "—", border=True)
+        cols[0].metric("Selected by cross-validation", best_model, border=True, height="stretch",
+                       help="Read from best_config.json, the configuration chosen by cross-validation.")
+        cols[1].metric("Features (k)", f"{best_k:,}" if isinstance(best_k, int) else "—", border=True,
+                       height="stretch")
         for col, m in zip(cols[2:], metrics):
-            col.metric(metric_label(m), f"{best_row[m].iloc[0]:{config.METRIC_FMT}}" if len(best_row) else "—",
-                       border=True)
+            score = best_score(m)
+            delta = (f"{(score - base_row[m].iloc[0]) * 100:+.2f} pts vs all features"
+                     if score is not None and len(base_row) else None)
+            col.metric(metric_label(m), f"{score:{config.METRIC_FMT}}" if score is not None else "—",
+                       delta=delta, delta_color="off", delta_arrow="off", border=True, height="stretch")
+        if not best:
+            st.caption("models/best_config.json is missing, so no configuration is shown as selected.")
 
         left, right = st.columns([3, 2], gap="large")
         with left, st.container(border=True):
