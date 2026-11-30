@@ -24,8 +24,13 @@ def get_bundle():
 
 
 @st.cache_data
-def read_csv(path):
+def _read_csv(path, mtime):
     return pd.read_csv(path)
+
+
+def read_csv(path):
+    """Cached read that refreshes when the file changes (e.g. notebook 06 rerun)."""
+    return _read_csv(path, path.stat().st_mtime)
 
 
 def pending(what, source):
