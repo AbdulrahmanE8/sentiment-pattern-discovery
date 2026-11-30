@@ -1,0 +1,117 @@
+# Sentiment Pattern Discovery using TF-IDF + Mutual Information
+
+Discover sentiment-related words and phrases in IMDb reviews using TF-IDF and mutual information (MI), and evaluate how feature selection affects classification performance.
+
+**Dataset:** Stanford Large Movie Review Dataset, 50,000 labeled reviews.
+
+**Models planned:** Logistic Regression, Multinomial Naive Bayes, and Linear SVM.
+
+## Pipeline
+
+1. **Preprocess:** examine reviews, clean text, encode sentiment, and create a stratified 80/20 split.
+2. **Extract features:** fit TF-IDF on training data, exploring unigrams and bigrams.
+3. **Select features:** calculate MI on binary term presence and select informative features, retaining the corresponding TF-IDF weights for modeling.
+4. **Evaluate models:** compare feature counts and classifiers using training-set cross-validation, then evaluate selected configurations on the held-out test set.
+5. **Discover patterns:** compare class-specific occurrence rates, visualize results, and integrate the trained components into an application.
+
+Mutual information measures association, not whether a word is positive or negative. During cross-validation, fit TF-IDF and feature selection **within each training fold**, not on the entire training set before splitting into folds. The held-out test set is for final evaluation, not configuration selection.
+
+## Project stages and deliverables
+
+| Stage | Focus | Planned deliverables |
+| --- | --- | --- |
+| 1 | Data collection and preprocessing | `01_data_preprocessing.ipynb`, processed splits, EDA figures |
+| 2 | TF-IDF feature extraction | `02_tfidf.ipynb`, vectorizer, matrices, feature names |
+| 3 | Mutual information and integration | `03_mutual_information.ipynb`, scores, selected features, reduced matrices |
+| 4 | Modeling and evaluation | `04_model_training.ipynb`, `05_model_evaluation.ipynb`, models and results |
+| 5 | Pattern discovery and application | `06_pattern_discovery.ipynb`, app, report and presentation |
+
+Only the preprocessing stage is complete. Later notebooks and `app.py` are planned; placeholder folders establish shared paths without implying that later work is complete.
+
+## Repository structure
+
+```text
+DM-Project/
+├── 01_data_preprocessing.ipynb  # preprocessing stage
+├── README.md
+├── requirements.txt
+├── src/                         # shared preprocessing
+├── tests/                       # preprocessing tests
+├── data/
+│   ├── raw/                     # downloaded locally; ignored by Git
+│   ├── processed/               # shared .csv.gz train/test splits
+│   └── features/                # future TF-IDF and MI matrices
+├── models/                      # future fitted components
+├── outputs/                     # EDA figures, audit and reports
+└── docs/                        # future final report and slides
+```
+
+## Setup and preprocessing workflow
+
+Use Python 3.12 or newer. The current dependencies are pinned to versions verified in the existing workspace with Python 3.14.7; install Jupyter or the VS Code Jupyter extension separately.
+
+```bash
+git clone <repository-url>
+cd DM-Project
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Open `01_data_preprocessing.ipynb` from the repository root and run the cells in order. It downloads the original dataset on first use. The notebook is the primary preprocessing workflow; `python src/preprocess.py --download` is an alternative command-line workflow using the shared cleaning functions.
+
+## Data and handoff
+
+The processed files available for the team are:
+
+```python
+import pandas as pd
+
+train = pd.read_csv('data/processed/train.csv.gz')
+test = pd.read_csv('data/processed/test.csv.gz')
+```
+
+The notebook also creates plain CSV copies locally. The uncompressed training CSV is approximately 133 MB, above GitHub's per-file limit, so the plain CSVs are ignored and the gzip copies are shared. The compressed training and test files are approximately 35.6 MB and 8.8 MB, respectively.
+
+| Column | Meaning |
+| --- | --- |
+| `review` | Original raw review text |
+| `sentiment` | Target: 0 = negative, 1 = positive |
+| `orig_split` | Original Stanford folder; metadata only, **not a feature** |
+| `normalized_review` | Normalized text with stop words retained |
+| `clean_review` | Normalized text with selected stop words removed |
+
+For bigrams, start by considering `normalized_review`: removing stop words in advance can create phrases that were not adjacent in the original. Compare representations using training-only validation. The application must reuse the same preprocessing and vectorizer as the selected model.
+
+### Preprocessing results
+
+| Stage | Reviews |
+| --- | ---: |
+| Labeled reviews loaded | 50,000 |
+| After 418 exact duplicates were removed | 49,582 |
+| After 6 additional normalized duplicates were removed | 49,576 |
+| Training split | 39,660 |
+| Test split | 9,916 |
+
+The preprocessing preserves negation and selected sentiment words, handles common contractions, removes HTML and URLs, and normalizes accents. No stemming or lemmatization is applied. See `outputs/preprocessing_report.md` and the notebook for the full methodology and figures.
+
+## Team workflow
+
+- Work on a branch such as `feature/tfidf` and open a pull request into `main`.
+- Have another contributor review the pull request and coordinate integration.
+- Own your assigned notebooks and discuss shared `src/` changes in the pull request to reduce conflicts.
+- Document methods, dependencies, results, and handoff filenames; add dependencies in the same pull request that uses them.
+- Use clear commit messages and notify the next member when your work is merged.
+- Use `random_state=42` where the project plan specifies it, and explain any other random settings.
+
+## Limitations
+
+- The requested random 80/20 split does not preserve the official benchmark's movie-level separation. Related reviews may occur in both sets, and scores may overestimate performance on unseen movies.
+- Removing punctuation and digits loses emphasis, emoticons, and numeric ratings. Stop-word filtering can also discard useful words or create artificial bigrams.
+- The original split was combined and deduplicated before the new split; `orig_split` must not be used as a predictive feature and does not recreate the untouched benchmark.
+- No claims about model accuracy or the best feature count can be made until those experiments are completed.
+
+## Source
+
+Stanford [Large Movie Review Dataset](https://ai.stanford.edu/~amaas/data/sentiment/). Cite Maas et al., *Learning Word Vectors for Sentiment Analysis*, ACL 2011.
