@@ -63,10 +63,16 @@ def main():
         rows.append({"model": "LogisticRegression", "k": k, "accuracy": accuracy_score(y_val, pred),
                      "f1": f1_score(y_val, pred), "train_time_s": secs})
         models[k] = (model, idx, pred)
+    # All-features baseline (no selection), k = "all".
+    t = time.perf_counter()
+    pred = LogisticRegression(max_iter=1000).fit(X_fit, y_fit).predict(X_val)
+    rows.append({"model": "LogisticRegression", "k": "all", "accuracy": accuracy_score(y_val, pred),
+                 "f1": f1_score(y_val, pred), "train_time_s": time.perf_counter() - t})
     results = pd.DataFrame(rows)
     results.to_csv(config.EXPERIMENT_RESULTS, index=False)
 
-    best_k = int(results.loc[results["f1"].idxmax(), "k"])
+    selected = results[results.k != "all"]
+    best_k = int(selected.loc[selected["f1"].idxmax(), "k"])
     model, idx, pred = models[best_k]
     joblib.dump(model, config.BEST_MODEL)
     np.save(config.SELECTED_INDICES, idx)

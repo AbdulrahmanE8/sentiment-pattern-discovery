@@ -7,6 +7,8 @@ The default is "real", so stub output can never be picked up by accident.
 import os
 from pathlib import Path
 
+import pandas as pd
+
 from src.preprocess import clean_review, normalize_review
 
 ROOT = Path(__file__).resolve().parent
@@ -63,3 +65,28 @@ def resolve(path_str: str) -> Path:
     """Resolve a path stored in best_config.json (repo-relative or absolute)."""
     path = Path(path_str)
     return path if path.is_absolute() else ROOT / path
+
+
+# Readable model names for cards, legends and tables. Unknown names pass through.
+MODEL_NAMES = {
+    "LogisticRegression": "Logistic Regression",
+    "MultinomialNB": "Naive Bayes",
+    "ComplementNB": "Naive Bayes",
+    "BernoulliNB": "Naive Bayes",
+    "LinearSVC": "Linear SVM",
+}
+
+
+def model_name(name) -> str:
+    return MODEL_NAMES.get(str(name), str(name))
+
+
+def split_results(results: pd.DataFrame, n_features: int | None = None):
+    """Split experiment results into (by_k, baseline).
+
+    Baseline rows are the all-features runs: k missing, non-numeric (e.g. "all"),
+    or at least the vocabulary size. by_k gets an integer k column.
+    """
+    k = pd.to_numeric(results["k"], errors="coerce")
+    baseline = k.isna() | (k >= n_features if n_features else False)
+    return results[~baseline].assign(k=k[~baseline].astype(int)), results[baseline]

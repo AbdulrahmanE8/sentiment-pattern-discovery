@@ -89,6 +89,16 @@ class AppCoreTests(unittest.TestCase):
         self.assertFalse(is_filler("not a"))
         self.assertFalse(is_filler("the worst"))
 
+    def test_results_split_and_model_names(self):
+        import pandas as pd
+        df = pd.DataFrame({"model": ["LogisticRegression", "LinearSVC", "LogisticRegression", "LogisticRegression"],
+                           "k": ["100", "500", "all", "20000"]})
+        by_k, base = config.split_results(df, n_features=20_000)
+        self.assertEqual(by_k.k.tolist(), [100, 500])
+        self.assertEqual(len(base), 2)
+        self.assertEqual(config.model_name("LinearSVC"), "Linear SVM")
+        self.assertEqual(config.model_name("Some Custom"), "Some Custom")
+
 
 if __name__ == "__main__":
     unittest.main()
