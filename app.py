@@ -1,0 +1,223 @@
+"""IMDb sentiment pattern discovery app.
+
+Run from the repo root:  streamlit run app.py   (set ARTIFACTS=dev for the stubs)
+"""
+
+import json
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+import config
+import inference
+
+st.set_page_config(page_title="Sentiment Pattern Discovery", page_icon=":material/insights:", layout="wide")
+
+DIRECTION_SCALE = alt.Scale(domain=["positive", "negative"], range=[config.POS_COLOR, config.NEG_COLOR])
+
+
+@st.cache_resource(show_spinner="Loading model…")
+def get_bundle():
+    return inference.load_bundle()
+
+
+@st.cache_data
+def read_csv(path):
+    return pd.read_csv(path)
+
+
+def pending(what, source):
+    st.info(f"**{what}** isn't available yet. It comes from {source}.", icon=":material/hourglass_empty:")
+
+
+def direction_bars(df, value, label, top):
+    """Horizontal bars, green for positive and orange for negative."""
+    return alt.Chart(df).mark_bar(cornerRadiusEnd=3).encode(
+        x=alt.X(f"{value}:Q", title=label),
+        y=alt.Y("term:N", sort=alt.EncodingSortField(value, order="descending" if top else "ascending"), title=None,
+                axis=alt.Axis(labelOverlap=False, labelLimit=180)),
+        color=alt.Color("direction:N", scale=DIRECTION_SCALE, legend=None),
+        tooltip=[alt.Tooltip("term:N"), alt.Tooltip(f"{value}:Q", format=".4f")],
+    )
+
+
+try:
+    bundle, bundle_error = get_bundle(), None
+except Exception as error:  # show any load failure in the page instead of crashing it
+    bundle, bundle_error = None, str(error)
+
+# Header
+st.title("Sentiment Pattern Discovery")
+st.caption("Which words and phrases mark a positive or a negative IMDb review, "
+           "found with TF-IDF features and mutual information.")
+if config.IS_DEV:
+    st.warning("Running on dev stub artifacts. Every number here is a wiring placeholder, not a result.",
+               icon=":material/construction:")
+
+tab_predict, tab_words, tab_patterns, tab_results = st.tabs(
+    ["Predict", "Influential words", "Patterns explorer", "Model results"])
+
+# 1. Predict
+with tab_predict:
+    if bundle is None:
+        st.error(f"The model couldn't be loaded. {bundle_error}", icon=":material/error:")
+    else:
+        left, right = st.columns([3, 2], gap="large")
+        with left, st.form("predict", border=False):
+            text = st.text_area("Movie review", height=240,
+                                placeholder="Paste or type a review, e.g. “The acting was wonderful but the plot dragged.”")
+            if st.form_submit_button("Analyze review", type="primary", icon=":material/search:"):
+                st.session_state.result = inference.predict(bundle, text)
+
+        result = st.session_state.get("result")
+        with right:
+            if result is None:
+                st.info("Enter a review and select **Analyze review** to see its predicted sentiment.",
+                        icon=":material/edit_note:")
+            elif result["status"] == "empty":
+                st.warning("Nothing is left after cleaning. Enter a review with some words in it.",
+                           icon=":material/text_fields:")
+            elif result["status"] == "unknown":
+                st.warning("None of this review's words are in the model's vocabulary, "
+                           "so there's nothing to base a prediction on.", icon=":material/help:")
+            else:
+                label = config.LABELS[result["label"]]
+                st.badge(label, color="green" if result["label"] == 1 else "red",
+                         icon=":material/thumb_up:" if result["label"] == 1 else ":material/thumb_down:")
+                c1, c2 = st.columns(2)
+                c1.metric("Predicted sentiment", label, border=True)
+                if result["score_kind"] == "probability":
+                    c2.metric("Confidence", f"{result['score']:.0%}", border=True)
+                else:
+                    c2.metric("Decision score", f"{result['score']:+.2f}", border=True,
+                              help="Distance from the decision boundary. This model has no probabilities.")
+                st.metric("Known terms used", f"{result['n_terms']:,}", border=True,
+                          help="Selected features found in this review after cleaning.")
+            if result and result.get("truncated"):
+                st.caption(f"Only the first {inference.MAX_CHARS:,} characters were analyzed.")
+
+# 2. Influential words
+with tab_words:
+    result = st.session_state.get("result")
+    if bundle is None:
+        st.error(f"The model couldn't be loaded. {bundle_error}", icon=":material/error:")
+    elif not result or result["status"] != "ok":
+        st.info("Analyze a review on the **Predict** tab to see which of its words drove the prediction.",
+                icon=":material/arrow_back:")
+    elif result["contributions"] is None:
+        st.info("This model type has no per-word weights, so contributions can't be shown.",
+                icon=":material/info:")
+    else:
+        contrib = result["contributions"].assign(
+            direction=lambda d: d["contribution"].gt(0).map({True: "positive", False: "negative"}))
+        n = st.slider("Words per side", 5, 20, 10)
+        pos = contrib[contrib.contribution > 0].nlargest(n, "contribution")
+        neg = contrib[contrib.contribution < 0].nsmallest(n, "contribution")
+        c1, c2 = st.columns(2, gap="large")
+        for col, part, title, top in ((c1, pos, "Pushes toward positive", True),
+                                      (c2, neg, "Pushes toward negative", False)):
+            with col, st.container(border=True):
+                st.subheader(title)
+                if part.empty:
+                    st.caption("No words on this side.")
+                else:
+                    st.altair_chart(direction_bars(part, "contribution", "Contribution (TF-IDF × weight)", top)
+                                    .properties(height=28 * len(part) + 40), width="stretch")
+        with st.expander("All terms in this review"):
+            st.dataframe(contrib.drop(columns="direction"), hide_index=True, width="stretch")
+
+# 3. Patterns explorer
+with tab_patterns:
+    if not config.PATTERNS.exists():
+        pending("Discovered patterns", "notebook 06, once the TF-IDF and MI artifacts arrive")
+    else:
+        patterns = read_csv(config.PATTERNS)
+        f1, f2, f3 = st.columns([1, 1, 2], gap="medium")
+        direction = f1.segmented_control("Direction", ["All", "positive", "negative"], default="All")
+        ngram = f2.segmented_control("Type", ["All", "unigram", "bigram"], default="All")
+        top_n = f3.slider("Top N by mutual information", 10, 100, 25, step=5)
+        view = patterns
+        if direction and direction != "All":
+            view = view[view.direction == direction]
+        if ngram and ngram != "All":
+            view = view[view.ngram == ngram]
+        view = view.head(top_n)
+
+        left, right = st.columns([3, 2], gap="large")
+        with left, st.container(border=True):
+            st.subheader("Top patterns")
+            st.altair_chart(direction_bars(view.rename(columns={"feature": "term"}), "mi_score",
+                                           "Mutual information", True).properties(height=max(24 * len(view), 120)),
+                            width="stretch")
+        with right, st.container(border=True):
+            st.subheader("Pattern table")
+            st.dataframe(
+                view[["feature", "direction", "ngram", "mi_score", "p_pos", "p_neg"]], hide_index=True,
+                width="stretch", height=max(22 * len(view), 120),
+                column_config={
+                    "feature": "Term", "direction": "Direction", "ngram": "Type",
+                    "mi_score": st.column_config.NumberColumn("MI", format="%.4f"),
+                    "p_pos": st.column_config.NumberColumn("In positive", format="percent"),
+                    "p_neg": st.column_config.NumberColumn("In negative", format="percent"),
+                })
+
+        st.subheader("Word clouds")
+        w1, w2 = st.columns(2, gap="large")
+        for col, name, title in ((w1, "wordcloud_positive.png", "Positive"), (w2, "wordcloud_negative.png", "Negative")):
+            with col, st.container(border=True):
+                path = config.FIGURES_DIR / name
+                if path.exists():
+                    st.image(str(path), caption=None)
+                else:
+                    st.caption(f"{title} word cloud comes from notebook 06.")
+
+# 4. Model results
+with tab_results:
+    best = bundle.best_config if bundle else {}
+    if not config.EXPERIMENT_RESULTS.exists():
+        pending("Experiment results", "the model training notebooks (04/05)")
+    else:
+        results = read_csv(config.EXPERIMENT_RESULTS)
+        metrics = [c for c in results.select_dtypes("number").columns if c != "k" and "time" not in c]
+        has_keys = {"model", "k"} <= set(results.columns)
+        best_row = results[(results.model == best.get("model")) & (results.k == best.get("k"))] if has_keys else results.head(0)
+
+        cols = st.columns(2 + min(len(metrics), 2))
+        cols[0].metric("Best model", best.get("model", "—"), border=True)
+        cols[1].metric("Features (k)", f"{best['k']:,}" if "k" in best else "—", border=True)
+        for col, m in zip(cols[2:], metrics):
+            col.metric(m.replace("_", " ").capitalize(),
+                       f"{best_row[m].iloc[0]:.3f}" if len(best_row) else "—", border=True)
+
+        left, right = st.columns([3, 2], gap="large")
+        with left, st.container(border=True):
+            st.subheader("Performance by number of features")
+            metric = st.selectbox("Metric", metrics) if metrics else None
+            if metric:
+                st.altair_chart(alt.Chart(results).mark_line(point=True).encode(
+                    x=alt.X("k:Q", scale=alt.Scale(type="log"), title="Selected features (k, log scale)"),
+                    y=alt.Y(f"{metric}:Q", scale=alt.Scale(zero=False), title=metric),
+                    color=alt.Color("model:N", title="Model"),
+                    tooltip=list(results.columns),
+                ), width="stretch")
+        with right, st.container(border=True):
+            st.subheader("Confusion matrix")
+            if config.CONFUSION_MATRIX.exists():
+                cm = json.loads(config.CONFUSION_MATRIX.read_text(encoding="utf-8"))
+                names = [config.LABELS[label] for label in cm["labels"]]
+                cells = pd.DataFrame([{"Actual": names[i], "Predicted": names[j], "count": v}
+                                      for i, row in enumerate(cm["matrix"]) for j, v in enumerate(row)])
+                base = alt.Chart(cells).encode(x=alt.X("Predicted:N", sort=names),
+                                               y=alt.Y("Actual:N", sort=names))
+                st.altair_chart(
+                    (base.mark_rect(cornerRadius=4).encode(color=alt.Color(
+                        "count:Q", scale=alt.Scale(range=["#131824", "#5ab9fc"]), legend=None))
+                     + base.mark_text(fontSize=16, color="#e9edf3").encode(text="count:Q"))
+                    .properties(height=260), width="stretch")
+            else:
+                st.caption("Comes from the model evaluation notebook (05).")
+
+        with st.container(border=True):
+            st.subheader("All experiments")
+            st.dataframe(results, hide_index=True, width="stretch")
