@@ -1,0 +1,24 @@
+[theme]
+base = "dark"
+primaryColor = "#5ab9fc"
+backgroundColor = "#0a0d14"
+secondaryBackgroundColor = "#131824"
+textColor = "#e9edf3"
+borderColor = "#252d3d"
+# Team colors: green = positive, orange = negative, everywhere (metric deltas and badges too).
+greenColor = "#1b9e77"
+redColor = "#d95f02"
+orangeColor = "#d95f02"
+font = "Mona Sans:https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600&display=swap, sans-serif"
+headingFont = "Mona Sans:https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400;500;600&display=swap, sans-serif"
+headingFontWeights = [600, 600, 500, 500, 500, 500]
+codeFont = "Geist Mono:https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap, monospace"
+metricValueFontWeight = 500
+baseRadius = "0.6rem"
+showWidgetBorder = true
+dataframeHeaderBackgroundColor = "#131824"
+# Neutral series colors (e.g. one line per model): green/orange are reserved for sentiment direction.
+chartCategoricalColors = ["#5ab9fc", "#c9d1dc", "#8a94a6", "#3d7ea6"]
+
+[browser]
+gatherUsageStats = false
