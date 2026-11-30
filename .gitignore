@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+.DS_Store
+.vscode/
+.idea/
+data/raw/
+# The plain training CSV exceeds GitHub's 100 MB limit. Share the .csv.gz files.
+data/processed/*.csv
+# Preserve local reference material without adding it to the shared repository.
+archive/
+PROJECT_STRUCTURE.md
+PROJECT_FULL_CONTENTS.md*
+export_all_contents.py
