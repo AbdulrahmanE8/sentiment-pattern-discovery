@@ -44,3 +44,12 @@ def is_filler(term: str) -> bool:
     Display only: the features and the model are unchanged.
     """
     return all(token in STOP_WORDS for token in term.split())
+
+
+def strength(p_pos, p_neg):
+    """How many times more often a term appears in its own direction: max(p_pos/p_neg, p_neg/p_pos).
+
+    Smoothed with EPS, so a term absent from one class stays finite instead of dividing by zero.
+    """
+    ratio = (np.asarray(p_pos, dtype=float) + EPS) / (np.asarray(p_neg, dtype=float) + EPS)
+    return np.maximum(ratio, 1 / ratio)

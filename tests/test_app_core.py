@@ -16,7 +16,7 @@ from sklearn.svm import LinearSVC
 
 import config
 import inference
-from patterns import discover_patterns, is_filler
+from patterns import discover_patterns, is_filler, strength
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TEXTS = ["great wonderful film", "loved it great", "wonderful acting loved",
@@ -98,6 +98,12 @@ class AppCoreTests(unittest.TestCase):
         self.assertEqual(len(base), 2)
         self.assertEqual(config.model_name("LinearSVC"), "Linear SVM")
         self.assertEqual(config.model_name("Some Custom"), "Some Custom")
+
+    def test_strength_is_symmetric_and_zero_safe(self):
+        self.assertAlmostEqual(strength(0.3, 0.1)[()], strength(0.1, 0.3)[()])
+        self.assertGreater(strength(0.3, 0.1)[()], 2.9)
+        self.assertTrue(np.isfinite(strength([0.2, 0.0], [0.0, 0.0])).all())
+        self.assertAlmostEqual(strength(0.0, 0.0)[()], 1.0)
 
 
 if __name__ == "__main__":
