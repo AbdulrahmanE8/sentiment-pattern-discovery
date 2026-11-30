@@ -32,14 +32,24 @@ def pending(what, source):
 
 
 def direction_bars(df, value, label, top):
-    """Horizontal bars, green for positive and orange for negative."""
+    """Horizontal bars, green for positive and orange for negative.
+
+    A fixed band height (Step) keeps every bar tall enough for its label, and
+    labelOverlap=False stops Vega from dropping labels it thinks collide.
+    """
+    rates = [alt.Tooltip(f"{c}:Q", title=t, format=config.PCT_FMT)
+             for c, t in (("p_pos", "In positive"), ("p_neg", "In negative")) if c in df]
     return alt.Chart(df).mark_bar(cornerRadiusEnd=3).encode(
         x=alt.X(f"{value}:Q", title=label),
         y=alt.Y("term:N", sort=alt.EncodingSortField(value, order="descending" if top else "ascending"), title=None,
-                axis=alt.Axis(labelOverlap=False, labelLimit=180)),
+                axis=alt.Axis(labelOverlap=False, labelSeparation=0, labelLimit=180, labelPadding=6)),
         color=alt.Color("direction:N", scale=DIRECTION_SCALE, legend=None),
-        tooltip=[alt.Tooltip("term:N"), alt.Tooltip(f"{value}:Q", format=".4f")],
-    )
+        tooltip=[alt.Tooltip("term:N"), alt.Tooltip(f"{value}:Q", format=".4f"), *rates],
+    ).properties(height=alt.Step(26))
+
+
+def direction_note():
+    st.caption(":green[■] Positive  ·  :orange[■] Negative")
 
 
 try:
@@ -88,7 +98,7 @@ with tab_predict:
                 c1, c2 = st.columns(2)
                 c1.metric("Predicted sentiment", label, border=True)
                 if result["score_kind"] == "probability":
-                    c2.metric("Confidence", f"{result['score']:.0%}", border=True)
+                    c2.metric("Confidence", f"{result['score']:{config.PCT_FMT}}", border=True)
                 else:
                     c2.metric("Decision score", f"{result['score']:+.2f}", border=True,
                               help="Distance from the decision boundary. This model has no probabilities.")
@@ -122,8 +132,9 @@ with tab_words:
                 if part.empty:
                     st.caption("No words on this side.")
                 else:
-                    st.altair_chart(direction_bars(part, "contribution", "Contribution (TF-IDF × weight)", top)
-                                    .properties(height=28 * len(part) + 40), width="stretch")
+                    direction_note()
+                    st.altair_chart(direction_bars(part, "contribution", "Contribution (TF-IDF × weight)", top),
+                                    width="stretch")
         with st.expander("All terms in this review"):
             st.dataframe(contrib.drop(columns="direction"), hide_index=True, width="stretch")
 
@@ -144,22 +155,28 @@ with tab_patterns:
             view = view[view.ngram == ngram]
         view = view.head(top_n)
 
-        left, right = st.columns([3, 2], gap="large")
+        left, right = st.columns([2, 3], gap="large")
         with left, st.container(border=True):
             st.subheader("Top patterns")
+            direction_note()
             st.altair_chart(direction_bars(view.rename(columns={"feature": "term"}), "mi_score",
-                                           "Mutual information", True).properties(height=max(24 * len(view), 120)),
-                            width="stretch")
+                                           "Mutual information", True), width="stretch")
         with right, st.container(border=True):
             st.subheader("Pattern table")
+            # Type is left out: the filter above sets it and bigrams contain a space.
+            table = view[["feature", "direction", "mi_score", "p_pos", "p_neg"]]
             st.dataframe(
-                view[["feature", "direction", "ngram", "mi_score", "p_pos", "p_neg"]], hide_index=True,
-                width="stretch", height=max(22 * len(view), 120),
+                table.style.format({"mi_score": "{:.4f}", "p_pos": f"{{:{config.PCT_FMT}}}",
+                                    "p_neg": f"{{:{config.PCT_FMT}}}"}),
+                hide_index=True, width="stretch", height=min(35 * (len(table) + 1) + 3, 900),
                 column_config={
-                    "feature": "Term", "direction": "Direction", "ngram": "Type",
-                    "mi_score": st.column_config.NumberColumn("MI", format="%.4f"),
-                    "p_pos": st.column_config.NumberColumn("In positive", format="percent"),
-                    "p_neg": st.column_config.NumberColumn("In negative", format="percent"),
+                    "feature": st.column_config.TextColumn("Term", width=130),
+                    "direction": st.column_config.TextColumn("Direction", width=85),
+                    "mi_score": st.column_config.NumberColumn("MI", width=70),
+                    "p_pos": st.column_config.NumberColumn("In positive", width=90,
+                                                           help="Share of positive training reviews containing the term"),
+                    "p_neg": st.column_config.NumberColumn("In negative", width=90,
+                                                           help="Share of negative training reviews containing the term"),
                 })
 
         st.subheader("Word clouds")
@@ -179,7 +196,7 @@ with tab_results:
         pending("Experiment results", "the model training notebooks (04/05)")
     else:
         results = read_csv(config.EXPERIMENT_RESULTS)
-        metrics = [c for c in results.select_dtypes("number").columns if c != "k" and "time" not in c]
+        metrics = [c for c in results.select_dtypes("number").columns if config.is_metric(c)]
         has_keys = {"model", "k"} <= set(results.columns)
         best_row = results[(results.model == best.get("model")) & (results.k == best.get("k"))] if has_keys else results.head(0)
 
@@ -188,7 +205,7 @@ with tab_results:
         cols[1].metric("Features (k)", f"{best['k']:,}" if "k" in best else "—", border=True)
         for col, m in zip(cols[2:], metrics):
             col.metric(m.replace("_", " ").capitalize(),
-                       f"{best_row[m].iloc[0]:.3f}" if len(best_row) else "—", border=True)
+                       f"{best_row[m].iloc[0]:{config.METRIC_FMT}}" if len(best_row) else "—", border=True)
 
         left, right = st.columns([3, 2], gap="large")
         with left, st.container(border=True):
@@ -197,9 +214,11 @@ with tab_results:
             if metric:
                 st.altair_chart(alt.Chart(results).mark_line(point=True).encode(
                     x=alt.X("k:Q", scale=alt.Scale(type="log"), title="Selected features (k, log scale)"),
-                    y=alt.Y(f"{metric}:Q", scale=alt.Scale(zero=False), title=metric),
+                    y=alt.Y(f"{metric}:Q", scale=alt.Scale(zero=False), title=metric,
+                            axis=alt.Axis(format=config.METRIC_FMT)),
                     color=alt.Color("model:N", title="Model"),
-                    tooltip=list(results.columns),
+                    tooltip=[alt.Tooltip(c, format=config.METRIC_FMT) if c in metrics else c
+                             for c in results.columns],
                 ), width="stretch")
         with right, st.container(border=True):
             st.subheader("Confusion matrix")
@@ -220,4 +239,5 @@ with tab_results:
 
         with st.container(border=True):
             st.subheader("All experiments")
-            st.dataframe(results, hide_index=True, width="stretch")
+            st.dataframe(results.style.format({m: f"{{:{config.METRIC_FMT}}}" for m in metrics}),
+                         hide_index=True, width="stretch")

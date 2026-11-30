@@ -46,6 +46,15 @@ PATTERNS = OUTPUTS_DIR / "patterns.csv"                   # mine, from notebook 
 POS_COLOR = "#1b9e77"
 NEG_COLOR = "#d95f02"
 LABELS = {0: "Negative", 1: "Positive"}
+# Number formats, valid both as Python format specs and as d3 formats (Altair).
+PCT_FMT = ".1%"      # rates, shares, confidence
+METRIC_FMT = ".2%"   # accuracy, precision, recall, F1
+METRIC_NAMES = ("accuracy", "precision", "recall", "f1")
+
+
+def is_metric(column: str) -> bool:
+    """True for model-quality columns such as accuracy, f1 or f1_macro."""
+    return any(name in column.lower() for name in METRIC_NAMES)
 DPI = 160
 RANDOM_STATE = 42
 
