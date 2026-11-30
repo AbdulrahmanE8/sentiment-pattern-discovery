@@ -46,7 +46,7 @@ def direction_bars(df, value, label, top):
     rates = [alt.Tooltip(f"{c}:Q", title=t, format=config.PCT_FMT)
              for c, t in (("p_pos", "In positive"), ("p_neg", "In negative")) if c in df]
     return alt.Chart(df).mark_bar(cornerRadiusEnd=3).encode(
-        x=alt.X(f"{value}:Q", title=label),
+        x=alt.X(f"{value}:Q", title=label, axis=alt.Axis(tickCount=5)),
         y=alt.Y("term:N", sort=alt.EncodingSortField(value, order="descending" if top else "ascending"), title=None,
                 axis=alt.Axis(labelOverlap=False, labelSeparation=0, labelLimit=180, labelPadding=6)),
         color=alt.Color("direction:N", scale=DIRECTION_SCALE, legend=None),
@@ -63,6 +63,11 @@ def hide_filler(df, column, key):
     filler = df[column].map(is_filler)
     st.caption(f"{filler.sum():,} hidden. Display only: the model still uses every term.")
     return df[~filler]
+
+
+def metric_label(column):
+    """accuracy -> Accuracy, f1 -> F1, f1_macro -> F1 macro."""
+    return column.replace("_", " ").capitalize()
 
 
 def direction_note():
@@ -189,7 +194,7 @@ with tab_patterns:
             st.dataframe(
                 table.style.format({"mi_score": "{:.4f}", "p_pos": f"{{:{config.PCT_FMT}}}",
                                     "p_neg": f"{{:{config.PCT_FMT}}}"}),
-                hide_index=True, width="stretch", height=min(35 * (len(table) + 1) + 3, 900),
+                hide_index=True, width="stretch", height=35 * (min(len(table), 25) + 1) + 3,
                 column_config={
                     "feature": st.column_config.TextColumn("Term", width=130),
                     "direction": st.column_config.TextColumn("Direction", width=85),
@@ -216,31 +221,47 @@ with tab_results:
     if not config.EXPERIMENT_RESULTS.exists():
         pending("Experiment results", "the model training notebooks (04/05)")
     else:
-        results = read_csv(config.EXPERIMENT_RESULTS)
+        results = read_csv(config.EXPERIMENT_RESULTS).assign(model=lambda d: d["model"].map(config.model_name))
         metrics = [c for c in results.select_dtypes("number").columns if config.is_metric(c)]
-        has_keys = {"model", "k"} <= set(results.columns)
-        best_row = results[(results.model == best.get("model")) & (results.k == best.get("k"))] if has_keys else results.head(0)
+        n_vocab = len(bundle.vectorizer.vocabulary_) if bundle and hasattr(bundle.vectorizer, "vocabulary_") else None
+        by_k, baseline = config.split_results(results, n_vocab)
+        best_model, best_k = config.model_name(best.get("model", "—")), best.get("k")
+        best_row = by_k[(by_k.model == best_model) & (by_k.k == best_k)]
 
-        cols = st.columns(2 + min(len(metrics), 2))
-        cols[0].metric("Best model", best.get("model", "—"), border=True)
-        cols[1].metric("Features (k)", f"{best['k']:,}" if "k" in best else "—", border=True)
+        # The model name gets a wider card so "Logistic Regression" fits at 1280 px.
+        cols = st.columns([2] + [1] * (1 + min(len(metrics), 2)))
+        cols[0].metric("Best model", best_model, border=True)
+        cols[1].metric("Features (k)", f"{best_k:,}" if isinstance(best_k, int) else "—", border=True)
         for col, m in zip(cols[2:], metrics):
-            col.metric(m.replace("_", " ").capitalize(),
-                       f"{best_row[m].iloc[0]:{config.METRIC_FMT}}" if len(best_row) else "—", border=True)
+            col.metric(metric_label(m), f"{best_row[m].iloc[0]:{config.METRIC_FMT}}" if len(best_row) else "—",
+                       border=True)
 
         left, right = st.columns([3, 2], gap="large")
         with left, st.container(border=True):
             st.subheader("Performance by number of features")
-            metric = st.selectbox("Metric", metrics) if metrics else None
+            metric = st.selectbox("Metric", metrics, format_func=metric_label) if metrics else None
             if metric:
-                st.altair_chart(alt.Chart(results).mark_line(point=True).encode(
-                    x=alt.X("k:Q", scale=alt.Scale(type="log"), title="Selected features (k, log scale)"),
-                    y=alt.Y(f"{metric}:Q", scale=alt.Scale(zero=False), title=metric,
+                tips = lambda cols: [alt.Tooltip(c, format=config.METRIC_FMT) if c in metrics else c for c in cols]
+                ks = sorted(by_k.k.unique().tolist())
+                lines = alt.Chart(by_k).mark_line(point=True).encode(
+                    x=alt.X("k:Q", scale=alt.Scale(type="log", domain=[ks[0] / 1.4, ks[-1] * 1.4]),
+                            title="Selected features (k, log scale)",
+                            axis=alt.Axis(values=ks, format=",d", grid=False)),
+                    y=alt.Y(f"{metric}:Q", scale=alt.Scale(zero=False), title=metric_label(metric),
                             axis=alt.Axis(format=config.METRIC_FMT)),
-                    color=alt.Color("model:N", title="Model"),
-                    tooltip=[alt.Tooltip(c, format=config.METRIC_FMT) if c in metrics else c
-                             for c in results.columns],
-                ), width="stretch")
+                    color=alt.Color("model:N", title="Model", legend=alt.Legend(orient="bottom", labelLimit=0)),
+                    tooltip=tips(by_k.columns),
+                )
+                if len(baseline):
+                    lines += alt.Chart(baseline).mark_rule(
+                        strokeDash=[5, 4], strokeWidth=1.5).encode(
+                        y=f"{metric}:Q", color="model:N", tooltip=tips(baseline.columns))
+                    lines += alt.Chart(baseline).mark_text(align="right", dy=-8, fontSize=12).encode(
+                        x=alt.datum(ks[-1] * 1.4), y=f"{metric}:Q", color="model:N",
+                        text=alt.value("All features"))
+                st.altair_chart(lines.properties(height=320), width="stretch")
+                if len(baseline):
+                    st.caption("Dashed line: the same model trained on all features (no selection).")
         with right, st.container(border=True):
             st.subheader("Confusion matrix")
             if config.CONFUSION_MATRIX.exists():
@@ -248,7 +269,7 @@ with tab_results:
                 names = [config.LABELS[label] for label in cm["labels"]]
                 cells = pd.DataFrame([{"Actual": names[i], "Predicted": names[j], "count": v}
                                       for i, row in enumerate(cm["matrix"]) for j, v in enumerate(row)])
-                base = alt.Chart(cells).encode(x=alt.X("Predicted:N", sort=names),
+                base = alt.Chart(cells).encode(x=alt.X("Predicted:N", sort=names, axis=alt.Axis(labelAngle=0)),
                                                y=alt.Y("Actual:N", sort=names))
                 st.altair_chart(
                     (base.mark_rect(cornerRadius=4).encode(color=alt.Color(
@@ -260,5 +281,13 @@ with tab_results:
 
         with st.container(border=True):
             st.subheader("All experiments")
-            st.dataframe(results.style.format({m: f"{{:{config.METRIC_FMT}}}" for m in metrics}),
-                         hide_index=True, width="stretch")
+            k_num = pd.to_numeric(results.k, errors="coerce")
+            table = results.assign(k=[f"{int(k):,}" if k == k and (not n_vocab or k < n_vocab) else "All features"
+                                      for k in k_num])
+            time_cols = [c for c in results.columns if "time" in c.lower()]
+            st.dataframe(table.style.format({**{m: f"{{:{config.METRIC_FMT}}}" for m in metrics},
+                                             **{c: "{:.3f}" for c in time_cols}}),
+                         hide_index=True, width="stretch",
+                         column_config={"model": "Model", "k": "Features (k)",
+                                        **{m: metric_label(m) for m in metrics},
+                                        **{c: "Training time (s)" for c in time_cols}})
