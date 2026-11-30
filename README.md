@@ -86,7 +86,7 @@ For bigrams, start by considering `normalized_review`: removing stop words in ad
 
 ### Preprocessing results
 
-| Stage | Reviews |
+| Stage 1 | Reviews |
 | --- | ---: |
 | Labeled reviews loaded | 50,000 |
 | After 418 exact duplicates were removed | 49,582 |
