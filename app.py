@@ -24,13 +24,16 @@ def get_bundle():
 
 
 @st.cache_data
-def _read_csv(path, mtime):
-    return pd.read_csv(path)
+def _read_csv(path, mtime, terms):
+    return pd.read_csv(path, **(config.CSV_KW if terms else {}))
 
 
-def read_csv(path):
-    """Cached read that refreshes when the file changes (e.g. notebook 06 rerun)."""
-    return _read_csv(path, path.stat().st_mtime)
+def read_csv(path, terms=False):
+    """Cached read that refreshes when the file changes (e.g. notebook 06 rerun).
+
+    terms=True for files with a vocabulary column, so the term "nan" stays a string.
+    """
+    return _read_csv(path, path.stat().st_mtime, terms)
 
 
 def pending(what, source):
@@ -180,7 +183,7 @@ with tab_patterns:
     if not config.PATTERNS.exists():
         pending("Discovered patterns", "notebook 06, once the TF-IDF and MI artifacts arrive")
     else:
-        patterns = read_csv(config.PATTERNS)
+        patterns = read_csv(config.PATTERNS, terms=True)
         f1, f2, f3, f4 = st.columns([1.25, 1.25, 1.5, 1], gap="medium")
         direction = f1.segmented_control("Direction", ["All", "positive", "negative"], default="All")
         ngram = f2.segmented_control("Type", ["All", "unigram", "bigram"], default="All")

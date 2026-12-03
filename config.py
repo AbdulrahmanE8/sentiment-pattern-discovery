@@ -22,7 +22,7 @@ TRAIN_CSV = ROOT / "data" / "processed" / "train.csv.gz"
 TEST_CSV = ROOT / "data" / "processed" / "test.csv.gz"
 LABEL_COLUMN = "sentiment"
 
-# ASSUMPTION pending Ahmad: the text column his TF-IDF was fit on.
+# Verified 3 Dec: models/tfidf.joblib rebuilds X_train_mi.npz exactly from this column.
 # The app cleans raw input with the src function that produced this column.
 TEXT_COLUMN = "normalized_review"
 CLEANERS = {"normalized_review": normalize_review, "clean_review": clean_review}
@@ -35,14 +35,18 @@ FEATURES_DIR = MODELS_DIR if IS_DEV else ROOT / "data" / "features"
 OUTPUTS_DIR = ROOT / "outputs" / ("_dev" if IS_DEV else "")
 FIGURES_DIR = OUTPUTS_DIR / "figures"
 
-VECTORIZER = MODELS_DIR / "tfidf_vectorizer.pkl"          # Ahmad
-FEATURE_SCORES = FEATURES_DIR / "feature_scores.csv"      # Hussein: feature, mi_score
-SELECTED_INDICES = FEATURES_DIR / "selected_indices.npy"  # Hussein: or a fitted selector
-BEST_MODEL = MODELS_DIR / "best_model.pkl"                # Ahmed Hany: estimator or full Pipeline
+VECTORIZER = MODELS_DIR / "tfidf.joblib"                  # Ahmad (PR #2): TfidfVectorizer, final
+FEATURE_SCORES = FEATURES_DIR / "mi_scores.csv"           # PR #2: feature, mi, selected
+MI_COLUMN = "mi"
+SELECTED_INDICES = MODELS_DIR / "mi_selector.joblib"      # PR #2: fitted MISelector (idx_), or a .npy index array
+BEST_MODEL = MODELS_DIR / "best_model.pkl"                # Ahmed Hany: estimator or full Pipeline (name TBC)
 BEST_CONFIG = MODELS_DIR / "best_config.json"             # {"model", "k", "indices_path"}
 EXPERIMENT_RESULTS = OUTPUTS_DIR / "experiment_results.csv"
 CONFUSION_MATRIX = OUTPUTS_DIR / "confusion_matrix.json"  # {"labels": [...], "matrix": [[...]]}
 PATTERNS = OUTPUTS_DIR / "patterns.csv"                   # mine, from notebook 06
+# For CSVs with a vocabulary column: the vocabulary contains the term "nan", which pandas
+# would read as NaN by default. Not for numeric files, where blanks must stay NaN.
+CSV_KW = {"keep_default_na": False}
 
 # Look and feel, shared by figures and the app.
 POS_COLOR = "#1b9e77"

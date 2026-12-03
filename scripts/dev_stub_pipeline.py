@@ -51,7 +51,7 @@ def main():
     mi = mutual_info_classif(X_fit > 0, y_fit, discrete_features=True, random_state=config.RANDOM_STATE)
     print(f"MI on {X_fit.shape[1]:,} features: {time.perf_counter() - t:.1f}s")
     order = np.argsort(-mi, kind="stable")
-    pd.DataFrame({"feature": names[order], "mi_score": mi[order]}).to_csv(config.FEATURE_SCORES, index=False)
+    scores = pd.DataFrame({"feature": names[order], config.MI_COLUMN: mi[order]})
 
     rows, models = [], {}
     for k in K_VALUES:
@@ -75,9 +75,10 @@ def main():
     best_k = int(selected.loc[selected["f1"].idxmax(), "k"])
     model, idx, pred = models[best_k]
     joblib.dump(model, config.BEST_MODEL)
-    np.save(config.SELECTED_INDICES, idx)
-    pd.DataFrame({"feature": names[idx], "mi_score": mi[idx]}).to_csv(
-        config.FEATURES_DIR / "selected_features.csv", index=False)
+    joblib.dump(idx, config.SELECTED_INDICES)  # same file name as the real selector; the loader takes both
+    # Same formats as PR #2: mi_scores.csv (feature, mi, selected), selected_features.csv (feature, MI order).
+    scores.assign(selected=scores.feature.isin(names[idx])).to_csv(config.FEATURE_SCORES, index=False)
+    pd.DataFrame({"feature": names[idx]}).to_csv(config.FEATURES_DIR / "selected_features.csv", index=False)
     config.BEST_CONFIG.write_text(json.dumps({
         "model": "LogisticRegression", "k": best_k,
         "indices_path": config.SELECTED_INDICES.relative_to(config.ROOT).as_posix(), "stub": True,

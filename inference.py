@@ -5,7 +5,7 @@ raw review -> config.clean_text -> vectorizer.transform -> X[:, selected_idx] ->
 best_model.pkl may be a fitted sklearn Pipeline (vectorizer, optional selector,
 estimator) or a bare estimator. In the bare case the vectorizer and selection
 are loaded from their own files. Selection may be a .npy index array or a
-pickled object with get_support().
+pickled object: the team MISelector (idx_) or one with get_support().
 """
 
 import json
@@ -35,6 +35,8 @@ def _need(path):
 def _as_indices(selection):
     if selection is None:
         return None
+    if hasattr(selection, "idx_"):  # team MISelector: indices in MI order, which the model's columns follow
+        return np.asarray(selection.idx_, dtype=int)
     if hasattr(selection, "get_support"):
         return selection.get_support(indices=True)
     return np.asarray(selection, dtype=int)

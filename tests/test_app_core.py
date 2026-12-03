@@ -24,6 +24,16 @@ TEXTS = ["great wonderful film", "loved it great", "wonderful acting loved",
 Y = np.array([1, 1, 1, 0, 0, 0] * 3)
 
 
+class IdxSelector:
+    """Stand-in for the team's MISelector: fitted idx_, no get_support."""
+
+    def __init__(self, idx):
+        self.idx_ = idx
+
+    def transform(self, X):
+        return X[:, self.idx_]
+
+
 class AppCoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=PROJECT_ROOT)
@@ -61,6 +71,22 @@ class AppCoreTests(unittest.TestCase):
         self.paths["BEST_CONFIG"].write_text(json.dumps({"k": 3}))
         with self.assertRaises(ValueError):
             inference.load_bundle()
+
+    def test_selector_with_idx_keeps_mi_order(self):
+        vec = TfidfVectorizer().fit(TEXTS)
+        sel = IdxSelector(np.array([5, 0, 3, 7]))  # like src.mi_selector.MISelector: idx_ in MI order
+        model = LogisticRegression().fit(sel.transform(vec.transform(TEXTS)), Y)
+        sel_path = self.paths["SELECTED_INDICES"].with_suffix(".joblib")
+        joblib.dump(vec, self.paths["VECTORIZER"])
+        joblib.dump(model, self.paths["BEST_MODEL"])
+        joblib.dump(sel, sel_path)
+        self.paths["BEST_CONFIG"].write_text(json.dumps({"k": 4, "indices_path": str(sel_path)}))
+
+        bundle = inference.load_bundle()
+        np.testing.assert_array_equal(bundle.indices, sel.idx_)
+        x = sel.transform(vec.transform([config.clean_text("awful boring film")]))
+        self.assertAlmostEqual(inference.predict(bundle, "awful boring film")["score"],
+                               model.predict_proba(x)[0].max())
 
     def test_pipeline_without_proba_uses_decision_score(self):
         pipe = make_pipeline(TfidfVectorizer(), SelectKBest(chi2, k=4), LinearSVC()).fit(TEXTS, Y)
