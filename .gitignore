@@ -17,3 +17,4 @@ export_all_contents.py
 # Dev stub artifacts: wiring only, never committed.
 models/_dev/
 outputs/_dev/
+cache/
