@@ -1,0 +1,50 @@
+{
+  "config": {
+    "text_column": "normalized_review",
+    "ngram_range": [
+      1,
+      2
+    ],
+    "min_df": 5,
+    "max_df": 1.0,
+    "max_features": null,
+    "sublinear_tf": true,
+    "token_pattern": "(?u)\\b\\w\\w+\\b"
+  },
+  "selection": {
+    "selected_experiment": "base",
+    "rule": "keep the base unless an eligible change beats it by more than one standard error (5-fold CV accuracy of LinearSVC(C=1), training set only)",
+    "highest_mean_configuration": "min_df=2",
+    "base_threshold": 0.915,
+    "cv_accuracy_linear_svm": 0.9134,
+    "cv_accuracy_std_error": 0.0015,
+    "cv_accuracy_logistic_regression": 0.9018
+  },
+  "vectorizer_class": "sklearn.feature_extraction.text.TfidfVectorizer",
+  "norm": "l2",
+  "smooth_idf": true,
+  "dtype": "float32",
+  "fitted_on": "training split only",
+  "n_features": 219962,
+  "n_unigrams": 33141,
+  "n_bigrams": 186821,
+  "train_shape": [
+    39660,
+    219962
+  ],
+  "test_shape": [
+    9916,
+    219962
+  ],
+  "train_density": 0.0012816184731087486,
+  "fit_seconds": 17.2,
+  "scikit_learn": "1.9.0",
+  "artifacts": {
+    "vectorizer": "models/tfidf_vectorizer.pkl",
+    "X_train": "data/features/X_train_tfidf.npz",
+    "X_test": "data/features/X_test_tfidf.npz",
+    "y_train": "data/features/y_train.npy",
+    "y_test": "data/features/y_test.npy",
+    "feature_names": "data/features/tfidf_feature_names.csv"
+  }
+}
