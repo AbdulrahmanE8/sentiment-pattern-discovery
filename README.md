@@ -26,7 +26,7 @@ Mutual information measures association, not whether a word is positive or negat
 | 4 | Modeling and evaluation | `04_model_training.ipynb`, `05_model_evaluation.ipynb`, models and results |
 | 5 | Pattern discovery and application | `06_pattern_discovery.ipynb`, app, report and presentation |
 
-Stages 1 (preprocessing) and 2 (TF-IDF) are complete. Later notebooks and `app.py` are in progress on their own branches.
+Stages 1 (preprocessing), 2 (TF-IDF) and 3 (Mutual Information) are complete. Later notebooks and `app.py` are in progress.
 
 ## Repository structure
 
@@ -34,12 +34,15 @@ Stages 1 (preprocessing) and 2 (TF-IDF) are complete. Later notebooks and `app.p
 DM-Project/
 ├── 01_data_preprocessing.ipynb  # stage 1: preprocessing
 ├── 02_tfidf.ipynb               # stage 2: TF-IDF feature extraction
+├── 03_mutual_information.ipynb  # stage 3: MI scoring, feature selection, leakage review
 ├── README.md
 ├── requirements.txt
 ├── src/
 │   ├── preprocess.py            # shared cleaning functions
-│   └── tfidf.py                 # shared TF-IDF settings, CV sweep, artifact export
-├── tests/                       # preprocessing and TF-IDF tests
+│   ├── tfidf.py                 # shared TF-IDF settings, CV sweep, artifact export
+│   ├── mutual_info.py           # MI scores, ranking, reduced matrices, fold experiment
+│   └── mi_selector.py           # MISelector transformer and leakage-free pipeline
+├── tests/                       # preprocessing, TF-IDF and MI tests
 ├── data/
 │   ├── raw/                     # downloaded locally; ignored by Git
 │   ├── processed/               # shared .csv.gz train/test splits
@@ -129,6 +132,15 @@ features = pd.read_csv('data/features/tfidf_feature_names.csv', keep_default_na=
 ```
 
 `python -m src.tfidf` rebuilds these files from `outputs/tfidf_config.json` without repeating the comparison.
+
+### Mutual Information results (stage 3)
+
+Every TF-IDF feature is scored by the Mutual Information between its presence in a review and the label, on the training set only; selected columns keep their TF-IDF weights. See `03_mutual_information.ipynb`.
+
+- Most informative terms: *bad*, *worst*, *the worst*, *waste*, *awful*, *great*, *terrible*, *not even*, *excellent*, *boring*. A third of the top 100 are bigrams; negation phrases such as *not even*, *not funny* and *not worth* are among them.
+- Reduced matrices for the top 100, 500, 1,000 and 5,000 features (`data/features/X_*_mi_k{k}.npz`, indices in `selected_indices_k{k}.npy`, column order = MI rank). The all-features baseline is the stage-2 matrix.
+- With a fixed linear SVM and correct cross-validation, MI beats selecting the most frequent terms at every size (+11 points at k = 100, +1.1 at k = 5,000). The top 5,000 features (2.3% of the vocabulary) reach 90.4% against 91.3% with all features.
+- **Selecting features before cross-validation inflates the scores** by up to about 1 point for large k. To choose k and the model, cross-validate `src.mi_selector.make_pipeline(classifier, k)` on the training text so the vectorizer and selector are refitted in every fold; use the saved matrices only for the final fit and the test evaluation.
 
 ## Team workflow
 
