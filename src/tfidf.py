@@ -86,6 +86,16 @@ def full_config(overrides: dict | None = None) -> dict:
     return config
 
 
+def saved_config(root: Path | str = ".") -> dict:
+    """The selected stage-2 settings from outputs/tfidf_config.json (BASE_CONFIG if the file is missing)."""
+    path = Path(root) / "outputs" / "tfidf_config.json"
+    if not path.exists():
+        path = Path(__file__).resolve().parents[1] / "outputs" / "tfidf_config.json"
+    if not path.exists():
+        return full_config()
+    return full_config(json.loads(path.read_text(encoding="utf-8"))["config"])
+
+
 def make_vectorizer(config: dict) -> TfidfVectorizer:
     """An unfitted TfidfVectorizer for a configuration (text_column is not a vectorizer setting).
 
