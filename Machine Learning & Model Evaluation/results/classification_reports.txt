@@ -1,0 +1,45 @@
+===========================================================================
+FINAL TEST SET CLASSIFICATION REPORTS (BEST CONFIGURATION PER MODEL)
+===========================================================================
+
+--- Linear SVM | MI Top-19971 (Features: 19971) ---
+Accuracy: 0.9164 | Precision: 0.9165 | Recall: 0.9164 | F1: 0.9164
+
+              precision    recall  f1-score   support
+
+           0       0.92      0.91      0.92      4939
+           1       0.91      0.93      0.92      4977
+
+    accuracy                           0.92      9916
+   macro avg       0.92      0.92      0.92      9916
+weighted avg       0.92      0.92      0.92      9916
+
+---------------------------------------------------------------------------
+
+--- Logistic Regression | TF-IDF (All Features) (Features: 19971) ---
+Accuracy: 0.9007 | Precision: 0.9010 | Recall: 0.9006 | F1: 0.9006
+
+              precision    recall  f1-score   support
+
+           0       0.91      0.89      0.90      4939
+           1       0.89      0.91      0.90      4977
+
+    accuracy                           0.90      9916
+   macro avg       0.90      0.90      0.90      9916
+weighted avg       0.90      0.90      0.90      9916
+
+---------------------------------------------------------------------------
+
+--- Multinomial Naive Bayes | MI Top-19971 (Features: 19971) ---
+Accuracy: 0.8910 | Precision: 0.8912 | Recall: 0.8909 | F1: 0.8910
+
+              precision    recall  f1-score   support
+
+           0       0.90      0.88      0.89      4939
+           1       0.88      0.90      0.89      4977
+
+    accuracy                           0.89      9916
+   macro avg       0.89      0.89      0.89      9916
+weighted avg       0.89      0.89      0.89      9916
+
+---------------------------------------------------------------------------
