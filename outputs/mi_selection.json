@@ -1,0 +1,34 @@
+{
+  "ranking": "data/features/mi_ranking.npy",
+  "configurations": {
+    "100": {
+      "indices": "data/features/selected_indices_k100.npy",
+      "X_train": "data/features/X_train_mi_k100.npz",
+      "X_test": "data/features/X_test_mi_k100.npz"
+    },
+    "500": {
+      "indices": "data/features/selected_indices_k500.npy",
+      "X_train": "data/features/X_train_mi_k500.npz",
+      "X_test": "data/features/X_test_mi_k500.npz"
+    },
+    "1000": {
+      "indices": "data/features/selected_indices_k1000.npy",
+      "X_train": "data/features/X_train_mi_k1000.npz",
+      "X_test": "data/features/X_test_mi_k1000.npz"
+    },
+    "5000": {
+      "indices": "data/features/selected_indices_k5000.npy",
+      "X_train": "data/features/X_train_mi_k5000.npz",
+      "X_test": "data/features/X_test_mi_k5000.npz"
+    },
+    "all": {
+      "indices": null,
+      "X_train": "data/features/X_train_tfidf.npz",
+      "X_test": "data/features/X_test_tfidf.npz"
+    }
+  },
+  "n_features_total": 219962,
+  "score": "mutual information between term presence (TF-IDF > 0) and label, nats, training set only",
+  "column_order": "MI rank order: column j of X_*_mi_k{k} is ranking[j]",
+  "ties": "stable sort, ties keep vocabulary order"
+}

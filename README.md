@@ -26,25 +26,33 @@ Mutual information measures association, not whether a word is positive or negat
 | 4 | Modeling and evaluation | `04_model_training.ipynb`, `05_model_evaluation.ipynb`, models and results |
 | 5 | Pattern discovery and application | `06_pattern_discovery.ipynb`, app, report and presentation |
 
-Only the preprocessing stage is complete. Later notebooks and `app.py` are planned; placeholder folders establish shared paths without implying that later work is complete.
+Stages 1 (preprocessing), 2 (TF-IDF) and 3 (Mutual Information) are complete. Later notebooks and `app.py` are in progress.
 
 ## Repository structure
 
 ```text
 DM-Project/
-├── 01_data_preprocessing.ipynb  # preprocessing stage
+├── 01_data_preprocessing.ipynb  # stage 1: preprocessing
+├── 02_tfidf.ipynb               # stage 2: TF-IDF feature extraction
+├── 03_mutual_information.ipynb  # stage 3: MI scoring, feature selection, leakage review
 ├── README.md
 ├── requirements.txt
-├── src/                         # shared preprocessing
-├── tests/                       # preprocessing tests
+├── src/
+│   ├── preprocess.py            # shared cleaning functions
+│   ├── tfidf.py                 # shared TF-IDF settings, CV sweep, artifact export
+│   ├── mutual_info.py           # MI scores, ranking, reduced matrices, fold experiment
+│   └── mi_selector.py           # MISelector transformer and leakage-free pipeline
+├── tests/                       # preprocessing, TF-IDF and MI tests
 ├── data/
 │   ├── raw/                     # downloaded locally; ignored by Git
 │   ├── processed/               # shared .csv.gz train/test splits
-│   └── features/                # future TF-IDF and MI matrices
-├── models/                      # future fitted components
-├── outputs/                     # EDA figures, audit and reports
-└── docs/                        # future final report and slides
+│   └── features/                # TF-IDF matrices, labels, feature names; MI outputs
+├── models/                      # fitted vectorizer and later components
+├── outputs/                     # EDA and TF-IDF figures, configs, experiment results
+└── docs/                        # final report and slides
 ```
+
+Run the tests from the repository root with `python -m unittest discover tests`.
 
 ## Setup and preprocessing workflow
 
@@ -95,6 +103,44 @@ For bigrams, start by considering `normalized_review`: removing stop words in ad
 | Test split | 9,916 |
 
 The preprocessing preserves negation and selected sentiment words, handles common contractions, removes HTML and URLs, and normalizes accents. No stemming or lemmatization is applied. See `outputs/preprocessing_report.md` and the notebook for the full methodology and figures.
+
+### TF-IDF results (stage 2)
+
+Sixteen vectorizer configurations were compared with 5-fold stratified cross-validation on the training set, refitting the vectorizer inside every fold; a fixed linear SVM and logistic regression served as probes. The base configuration was kept because no eligible change improved it by more than one standard error (0.15 points). See `02_tfidf.ipynb` for the method, the full comparison and the figures.
+
+| Setting | Value |
+| --- | --- |
+| Text column | `normalized_review` (stop words kept, so phrases such as *the worst* stay intact) |
+| `ngram_range` | (1, 2) |
+| `min_df` / `max_df` / `max_features` | 5 / 1.0 / none |
+| `sublinear_tf`, `norm`, `smooth_idf` | True, l2, True |
+| Cross-validated accuracy (linear SVM) | 91.34% ± 0.15 (standard error) |
+| Features | 219,962 (33,141 unigrams, 186,821 bigrams) |
+| Matrices | train 39,660 × 219,962; test 9,916 × 219,962; float32 |
+
+Load the stage-2 artifacts as follows:
+
+```python
+import joblib, numpy as np, pandas as pd
+from scipy import sparse
+
+vectorizer = joblib.load('models/tfidf_vectorizer.pkl')
+X_train = sparse.load_npz('data/features/X_train_tfidf.npz')  # rows follow train.csv.gz
+X_test = sparse.load_npz('data/features/X_test_tfidf.npz')    # rows follow test.csv.gz
+y_train, y_test = np.load('data/features/y_train.npy'), np.load('data/features/y_test.npy')
+features = pd.read_csv('data/features/tfidf_feature_names.csv', keep_default_na=False)  # the term "nan" exists
+```
+
+`python -m src.tfidf` rebuilds these files from `outputs/tfidf_config.json` without repeating the comparison.
+
+### Mutual Information results (stage 3)
+
+Every TF-IDF feature is scored by the Mutual Information between its presence in a review and the label, on the training set only; selected columns keep their TF-IDF weights. See `03_mutual_information.ipynb`.
+
+- Most informative terms: *bad*, *worst*, *the worst*, *waste*, *awful*, *great*, *terrible*, *not even*, *excellent*, *boring*. A third of the top 100 are bigrams; negation phrases such as *not even*, *not funny* and *not worth* are among them.
+- Reduced matrices for the top 100, 500, 1,000 and 5,000 features (`data/features/X_*_mi_k{k}.npz`, indices in `selected_indices_k{k}.npy`, column order = MI rank). The all-features baseline is the stage-2 matrix.
+- With a fixed linear SVM and correct cross-validation, MI beats selecting the most frequent terms at every size (+11 points at k = 100, +1.1 at k = 5,000). The top 5,000 features (2.3% of the vocabulary) reach 90.4% against 91.3% with all features.
+- **Selecting features before cross-validation inflates the scores** by up to about 1 point for large k. To choose k and the model, cross-validate `src.mi_selector.make_pipeline(classifier, k)` on the training text so the vectorizer and selector are refitted in every fold; use the saved matrices only for the final fit and the test evaluation.
 
 ## Team workflow
 
