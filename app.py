@@ -177,7 +177,7 @@ with tab_predict:
             else:
                 positive = result["label"] == 1
                 label = config.LABELS[result["label"]]
-                c1, c2 = st.columns(2)
+                c1, c2 = st.columns([3, 2])  # the verdict needs room for "Negative" and its icon on one line
                 with c1, st.container(border=True, height="stretch"):
                     st.caption("Predicted sentiment")
                     st.header(f":{'green' if positive else 'orange'}[{label}]", anchor=False,
@@ -234,16 +234,16 @@ with tab_patterns:
         patterns = read_csv(config.PATTERNS, terms=True)
         # Two rows of two, so every option stays reachable at tablet width.
         r1 = st.columns(2, gap="large")
-        direction = r1[0].segmented_control("Direction", ["All", "Positive", "Negative"], default="All")
-        ngram = r1[1].segmented_control("Type", ["All", "Words", "Phrases"], default="All",
+        direction = r1[0].segmented_control("Direction", ["All", "Positive", "Negative"], default="All", required=True)
+        ngram = r1[1].segmented_control("Type", ["All", "Words", "Phrases"], default="All", required=True,
                                         help="Words are single terms; phrases are two-word terms (bigrams).")
         r2 = st.columns(2, gap="large", vertical_alignment="bottom")
         top_n = r2[0].slider("Top N by mutual information", 10, 100, 25, step=5)
         with r2[1]:
             view = hide_filler(patterns, "feature", "filler_patterns")
-        if direction and direction != "All":
+        if direction != "All":
             view = view[view.direction == direction.lower()]
-        if ngram and ngram != "All":
+        if ngram != "All":
             view = view[view.ngram == {"Words": "unigram", "Phrases": "bigram"}[ngram]]
         view = view.head(top_n)
 
