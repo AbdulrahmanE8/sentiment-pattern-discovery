@@ -142,6 +142,43 @@ Every TF-IDF feature is scored by the Mutual Information between its presence in
 - With a fixed linear SVM and correct cross-validation, MI beats selecting the most frequent terms at every size (+11 points at k = 100, +1.1 at k = 5,000). The top 5,000 features (2.3% of the vocabulary) reach 90.4% against 91.3% with all features.
 - **Selecting features before cross-validation inflates the scores** by up to about 1 point for large k. To choose k and the model, cross-validate `src.mi_selector.make_pipeline(classifier, k)` on the training text so the vectorizer and selector are refitted in every fold; use the saved matrices only for the final fit and the test evaluation.
 
+### Pattern discovery and app (stage 5)
+
+**`06_pattern_discovery.ipynb`** finds the words and phrases that signal sentiment. For each term it checks how often the term appears in positive and in negative training reviews, labels it positive or negative from that, and ranks the terms by their MI score. It saves the result to `outputs/patterns.csv` and the figures to `outputs/figures/` (top patterns, word clouds, model performance and training time). It also scores the saved best model on the test set for the confusion matrix (evaluation only, nothing is fitted).
+
+**`app.py`** is a Streamlit app with three tabs:
+
+- **Predict:** paste a review to see the predicted sentiment and the words that pushed it either way.
+- **Patterns explorer:** filter the discovered patterns by direction, words or phrases, and count, with word clouds.
+- **Model results:** the selected model, its test scores, the confusion matrix and all experiments.
+
+![The Predict tab](docs/images/app_predict.png)
+
+**Run the app.** It uses only files already in the repository, so there is no need to run the notebooks first. You need Python 3.12.
+
+1. Clone the repository and go into it:
+   ```bash
+   git clone https://github.com/AbdulrahmanE8/sentiment-pattern-discovery.git
+   cd sentiment-pattern-discovery
+   ```
+2. Create a virtual environment and activate it:
+   ```bash
+   python -m venv .venv
+   # Windows: .venv\Scripts\activate
+   # macOS/Linux: source .venv/bin/activate
+   ```
+3. Install the requirements:
+   ```bash
+   python -m pip install -r requirements.txt
+   ```
+4. Start the app:
+   ```bash
+   streamlit run app.py
+   ```
+5. Open the address it prints, usually http://localhost:8501. Stop it with Ctrl+C.
+
+To rerun notebook 06, install Jupyter (see above), open it from the repository root and run all cells.
+
 ## Team workflow
 
 - Work on a branch such as `feature/tfidf` and open a pull request into `main`.
