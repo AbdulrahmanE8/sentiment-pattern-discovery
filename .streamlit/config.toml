@@ -1,0 +1,46 @@
+[theme]
+base = "dark"
+primaryColor = "#5ab9fc"
+backgroundColor = "#0a0d14"
+secondaryBackgroundColor = "#131824"
+textColor = "#e9edf3"
+borderColor = "#252d3d"
+# Team colors: green = positive, orange = negative, everywhere (metric deltas and badges too).
+greenColor = "#1b9e77"
+redColor = "#d95f02"
+orangeColor = "#d95f02"
+# Fonts are bundled in static/fonts/ (SIL OFL 1.1, licenses alongside) so the app works offline.
+# Latin subsets of the variable fonts, as served by Google Fonts.
+font = "Mona Sans, sans-serif"
+headingFont = "Mona Sans, sans-serif"
+headingFontWeights = [600, 600, 500, 500, 500, 500]
+codeFont = "Geist Mono, monospace"
+metricValueFontWeight = 500
+baseRadius = "0.6rem"
+showWidgetBorder = true
+dataframeHeaderBackgroundColor = "#131824"
+# Neutral series colors (e.g. one line per model): green/orange are reserved for sentiment direction.
+# Ordered so the first three differ most in lightness (light blue, near-white, deep blue).
+chartCategoricalColors = ["#5ab9fc", "#c9d1dc", "#3d7ea6", "#8a94a6"]
+
+[browser]
+gatherUsageStats = false
+
+[[theme.fontFaces]]
+family = "Mona Sans"
+url = "app/static/fonts/MonaSans-latin.woff2"
+weight = "400 600"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Geist Mono"
+url = "app/static/fonts/GeistMono-latin.woff2"
+weight = "400 500"
+style = "normal"
+
+[server]
+enableStaticServing = true
+
+[client]
+# Hides the Deploy button and the developer menu for the demo.
+toolbarMode = "minimal"
