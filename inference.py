@@ -1,20 +1,18 @@
-"""Load the trained artifacts and run the inference contract.
+"""Load the trained model bundle and run the inference contract.
 
-raw review -> config.clean_text -> vectorizer.transform -> X[:, selected_idx] -> model
+raw review -> config.clean_text -> vectorizer.transform -> X[:, selected_indices] -> model
 
-best_model.pkl may be a fitted sklearn Pipeline (vectorizer, optional selector,
-estimator) or a bare estimator. In the bare case the vectorizer and selection
-are loaded from their own files. Selection may be a .npy index array or a
-pickled object: the team MISelector (idx_) or one with get_support().
+best_model.pkl (notebook 04) is a dict: {vectorizer, selected_indices, model,
+label_names, config}. selected_indices is None when the model uses every
+vectorizer feature, otherwise an index array in the column order the model
+was trained on. config describes the configuration chosen by cross-validation.
 """
 
-import json
 from dataclasses import dataclass
 
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.pipeline import Pipeline
 
 import config
 
@@ -32,16 +30,6 @@ def _need(path):
     return path
 
 
-def _as_indices(selection):
-    if selection is None:
-        return None
-    if hasattr(selection, "idx_"):  # team MISelector: indices in MI order, which the model's columns follow
-        return np.asarray(selection.idx_, dtype=int)
-    if hasattr(selection, "get_support"):
-        return selection.get_support(indices=True)
-    return np.asarray(selection, dtype=int)
-
-
 @dataclass
 class Bundle:
     vectorizer: object
@@ -49,7 +37,7 @@ class Bundle:
     model: object
     feature_names: np.ndarray  # names of the columns the model sees
     weights: np.ndarray | None  # per-feature contribution weight (positive class)
-    best_config: dict
+    best_config: dict  # the CV-selected configuration, as saved with the model
 
 
 def _weights(model):
@@ -61,28 +49,18 @@ def _weights(model):
 
 
 def load_bundle() -> Bundle:
-    model = joblib.load(_need(config.BEST_MODEL))
-    cfg = json.loads(config.BEST_CONFIG.read_text(encoding="utf-8")) if config.BEST_CONFIG.exists() else {}
-
-    if isinstance(model, Pipeline):
-        steps = [step for _, step in model.steps]
-        if len(steps) > 3:
-            raise ValueError(f"Expected vectorizer, optional selector, estimator; got {len(steps)} steps")
-        vectorizer, estimator = steps[0], steps[-1]
-        indices = _as_indices(steps[1] if len(steps) == 3 else None)
-    else:
-        vectorizer, estimator = joblib.load(_need(config.VECTORIZER)), model
-        sel_path = config.resolve(cfg["indices_path"]) if "indices_path" in cfg else config.SELECTED_INDICES
-        _need(sel_path)
-        indices = _as_indices(np.load(sel_path) if sel_path.suffix == ".npy" else joblib.load(sel_path))
-
-    if indices is not None and "k" in cfg and len(indices) != int(cfg["k"]):
-        # Column order must match training exactly, so refuse to guess a slice.
-        raise ValueError(f"best_config k={cfg['k']} but selection has {len(indices)} features")
+    saved = joblib.load(_need(config.BEST_MODEL))
+    vectorizer, model = saved["vectorizer"], saved["model"]
+    indices = saved.get("selected_indices")
+    indices = None if indices is None else np.asarray(indices, dtype=int)  # keep the stored column order
 
     names = vectorizer.get_feature_names_out()
-    return Bundle(vectorizer, indices, estimator, names if indices is None else names[indices],
-                  _weights(estimator), cfg)
+    if indices is not None:
+        names = names[indices]
+    if getattr(model, "n_features_in_", len(names)) != len(names):
+        # Column order must match training exactly, so refuse to guess.
+        raise ValueError(f"Model expects {model.n_features_in_} features but the bundle gives {len(names)}")
+    return Bundle(vectorizer, indices, model, names, _weights(model), dict(saved.get("config") or {}))
 
 
 def transform(bundle: Bundle, cleaned: list[str]):

@@ -7,7 +7,6 @@ gitignored models/_dev/ and outputs/_dev/. Its numbers are never reported.
 Run from the repo root:  python -m scripts.dev_stub_pipeline
 """
 
-import json
 import os
 import time
 
@@ -19,7 +18,7 @@ import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.feature_selection import mutual_info_classif
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
 from sklearn.model_selection import train_test_split
 
 import config
@@ -27,6 +26,7 @@ from patterns import discover_patterns
 
 SUBSAMPLE = 10_000
 K_VALUES = [100, 500, 1_000, 5_000]
+SCORES = {"accuracy": accuracy_score, "precision": precision_score, "recall": recall_score, "f1": f1_score}
 
 
 def main():
@@ -51,45 +51,44 @@ def main():
     mi = mutual_info_classif(X_fit > 0, y_fit, discrete_features=True, random_state=config.RANDOM_STATE)
     print(f"MI on {X_fit.shape[1]:,} features: {time.perf_counter() - t:.1f}s")
     order = np.argsort(-mi, kind="stable")
-    scores = pd.DataFrame({"feature": names[order], config.MI_COLUMN: mi[order]})
+    # Same columns the real feature_scores.csv uses here: rank, column, feature, mi.
+    pd.DataFrame({"rank": np.arange(1, len(order) + 1), "column": order, "feature": names[order],
+                  config.MI_COLUMN: mi[order]}).to_csv(config.FEATURE_SCORES, index=False)
 
+    # Same columns as the real experiment_results.csv. The "cv" and "test" scores are both the
+    # stub's validation split: wiring only.
     rows, models = [], {}
-    for k in K_VALUES:
-        idx = order[:k]
+    for k in [*K_VALUES, None]:  # None = all features
+        idx = order[:k] if k else None
+        cols = X_fit if idx is None else X_fit[:, idx]
         t = time.perf_counter()
-        model = LogisticRegression(max_iter=1000).fit(X_fit[:, idx], y_fit)
+        model = LogisticRegression(max_iter=1000).fit(cols, y_fit)
         secs = time.perf_counter() - t
-        pred = model.predict(X_val[:, idx])
-        rows.append({"model": "LogisticRegression", "k": k, "accuracy": accuracy_score(y_val, pred),
-                     "f1": f1_score(y_val, pred), "train_time_s": secs})
-        models[k] = (model, idx, pred)
-    # All-features baseline (no selection), k = "all".
-    t = time.perf_counter()
-    pred = LogisticRegression(max_iter=1000).fit(X_fit, y_fit).predict(X_val)
-    rows.append({"model": "LogisticRegression", "k": "all", "accuracy": accuracy_score(y_val, pred),
-                 "f1": f1_score(y_val, pred), "train_time_s": time.perf_counter() - t})
+        pred = model.predict(X_val if idx is None else X_val[:, idx])
+        feature_set = f"mi_k{k}" if k else "tfidf_full"
+        row = {"model": "LogisticRegression", "feature_set": feature_set, "n_features": cols.shape[1],
+               "params": "{'C': 1.0}"}
+        for name, score in SCORES.items():
+            row[f"cv_{name}_mean"] = row[f"test_{name}"] = score(y_val, pred)
+            row[f"cv_{name}_std"] = 0.0
+        rows.append({**row, "train_time_s": secs})
+        models[feature_set] = (model, idx)
     results = pd.DataFrame(rows)
+    best = results.cv_f1_mean.idxmax()
+    results["is_best_by_cv"] = results.index == best
     results.to_csv(config.EXPERIMENT_RESULTS, index=False)
 
-    selected = results[results.k != "all"]
-    best_k = int(selected.loc[selected["f1"].idxmax(), "k"])
-    model, idx, pred = models[best_k]
-    joblib.dump(model, config.BEST_MODEL)
-    joblib.dump(idx, config.SELECTED_INDICES)  # same file name as the real selector; the loader takes both
-    # Same formats as PR #2: mi_scores.csv (feature, mi, selected), selected_features.csv (feature, MI order).
-    scores.assign(selected=scores.feature.isin(names[idx])).to_csv(config.FEATURE_SCORES, index=False)
-    pd.DataFrame({"feature": names[idx]}).to_csv(config.FEATURES_DIR / "selected_features.csv", index=False)
-    config.BEST_CONFIG.write_text(json.dumps({
-        "model": "LogisticRegression", "k": best_k,
-        "indices_path": config.SELECTED_INDICES.relative_to(config.ROOT).as_posix(), "stub": True,
-    }, indent=2), encoding="utf-8")
-    config.CONFUSION_MATRIX.write_text(json.dumps({
-        "labels": [0, 1], "matrix": confusion_matrix(y_val, pred, labels=[0, 1]).tolist(),
-    }), encoding="utf-8")
+    row = results.loc[best]
+    model, idx = models[row.feature_set]
+    joblib.dump({"vectorizer": vec, "selected_indices": idx, "model": model, "label_names": ["negative", "positive"],
+                 "config": {"model": row.model, "feature_set": row.feature_set, "n_features": int(row.n_features),
+                            "params": {"C": 1.0}, "cv_f1_mean": row.cv_f1_mean,
+                            "cv_accuracy_mean": row.cv_accuracy_mean, "stub": True}},
+                config.BEST_MODEL)
 
     discover_patterns(X_fit, y_fit, names, mi).to_csv(config.PATTERNS, index=False)
-    print(results.to_string(index=False))
-    print(f"best k={best_k}; wrote stubs to {config.MODELS_DIR} and {config.OUTPUTS_DIR}")
+    print(results[["feature_set", "n_features", "cv_f1_mean", "train_time_s"]].to_string(index=False))
+    print(f"selected {row.feature_set}; wrote stubs to {config.MODELS_DIR} and {config.OUTPUTS_DIR}")
 
 
 if __name__ == "__main__":

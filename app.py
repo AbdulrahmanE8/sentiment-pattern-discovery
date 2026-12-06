@@ -68,11 +68,6 @@ def hide_filler(df, column, key):
     return df[~filler]
 
 
-def metric_label(column):
-    """accuracy -> Accuracy, f1 -> F1, f1_macro -> F1 macro."""
-    return column.replace("_", " ").capitalize()
-
-
 def direction_note():
     st.caption(":green[■] Positive  ·  :orange[■] Negative")
 
@@ -128,7 +123,7 @@ with tab_predict:
                     c2.metric("Decision score", f"{result['score']:+.2f}", border=True,
                               help="Distance from the decision boundary. This model has no probabilities.")
                 st.metric("Known terms used", f"{result['n_terms']:,}", border=True,
-                          help="Selected features found in this review after cleaning.")
+                          help="Model features (terms) found in this review after cleaning.")
                 if result["contributions"] is not None:
                     terms = result["contributions"]
                     if st.session_state.get("filler_words", True):  # same rule and toggle as Influential words
@@ -181,7 +176,7 @@ with tab_words:
 # 3. Patterns explorer
 with tab_patterns:
     if not config.PATTERNS.exists():
-        pending("Discovered patterns", "notebook 06, once the TF-IDF and MI artifacts arrive")
+        pending("Discovered patterns", "notebook 06")
     else:
         patterns = read_csv(config.PATTERNS, terms=True)
         f1, f2, f3, f4 = st.columns([1.25, 1.25, 1.5, 1], gap="medium")
@@ -241,59 +236,69 @@ with tab_results:
         pending("Experiment results", "the model training notebooks (04/05)")
     else:
         results = read_csv(config.EXPERIMENT_RESULTS).assign(model=lambda d: d["model"].map(config.model_name))
-        metrics = [c for c in results.select_dtypes("number").columns if config.is_metric(c)]
-        n_vocab = len(bundle.vectorizer.vocabulary_) if bundle and hasattr(bundle.vectorizer, "vocabulary_") else None
-        by_k, baseline = config.split_results(results, n_vocab)
-        # The selected configuration comes from best_config.json (the CV choice), never from re-ranking results.
-        # Its scores: values stored in best_config.json, else the results row with that exact model and k.
-        best_model, best_k = config.model_name(best.get("model", "—")), best.get("k")
-        best_row = by_k[(by_k.model == best_model) & (by_k.k == best_k)]
-        base_row = baseline[baseline.model == best_model]
+        metrics = [m for m in config.TEST_METRICS if m in results]
+        n_vocab = len(bundle.vectorizer.vocabulary_) if bundle else int(results.n_features.max())
+        selected, full = config.split_results(results, n_vocab)
+        # The selected configuration is the CV choice saved with the model (best_model.pkl "config"),
+        # never a re-ranking of the results. Its test scores come from the results row with that exact
+        # model and feature set.
+        best_model = config.model_name(best.get("model", "—"))
+        best_row = results[(results.model == best_model) & (results.feature_set == best.get("feature_set"))]
+        model_full = full[full.model == best_model]
+        n_best = best.get("n_features")
 
-        def best_score(m):
-            return best[m] if m in best else (best_row[m].iloc[0] if len(best_row) else None)
+        def fmt_features(n):
+            return f"All {n:,}" if n >= n_vocab else f"{n:,}"
 
         # The model name gets a wider card so "Logistic Regression" fits at 1280 px.
-        cols = st.columns([2] + [1] * (1 + min(len(metrics), 2)))
+        cols = st.columns([2, 1, 1, 1])
         cols[0].metric("Selected by cross-validation", best_model, border=True, height="stretch",
-                       help="Read from best_config.json, the configuration chosen by cross-validation.")
-        cols[1].metric("Features (k)", f"{best_k:,}" if isinstance(best_k, int) else "—", border=True,
-                       height="stretch")
-        for col, m in zip(cols[2:], metrics):
-            score = best_score(m)
-            delta = (f"{(score - base_row[m].iloc[0]) * 100:+.2f} pts vs all features"
-                     if score is not None and len(base_row) else None)
-            col.metric(metric_label(m), f"{score:{config.METRIC_FMT}}" if score is not None else "—",
-                       delta=delta, delta_color="off", delta_arrow="off", border=True, height="stretch")
+                       help="The configuration chosen by cross-validation, saved with the model in best_model.pkl.")
+        cols[1].metric("All features" if n_best and n_best >= n_vocab else "Selected features (k)",
+                       f"{n_best:,}" if n_best else "—", border=True, height="stretch")
+        for col, m in zip(cols[2:], ["test_accuracy", "test_f1"]):
+            score = best_row[m].iloc[0] if len(best_row) and m in best_row else None
+            # A delta only makes sense when the selected run isn't itself the all-features run.
+            delta = (f"{(score - model_full[m].iloc[0]) * 100:+.2f} pts vs all features"
+                     if score is not None and len(model_full) and n_best and n_best < n_vocab else None)
+            col.metric(config.metric_label(m), f"{score:{config.METRIC_FMT}}" if score is not None else "—",
+                       delta=delta, delta_color="off", delta_arrow="off", border=True, height="stretch",
+                       help="Held-out test set, which was never used for fitting or selection.")
         if not best:
-            st.caption("models/best_config.json is missing, so no configuration is shown as selected.")
+            st.caption("The model bundle has no saved configuration, so none is shown as selected.")
+
+        # Best MI run for the selected model, picked by CV F1 (the selection criterion), vs its all-features run.
+        model_mi = selected[selected.model == best_model]
+        if len(model_mi) and len(model_full) and "cv_f1_mean" in model_mi:
+            mi_run, all_run = model_mi.loc[model_mi.cv_f1_mean.idxmax()], model_full.iloc[0]
+            gap = f"{(mi_run.test_f1 - all_run.test_f1) * 100:+.2f}".replace("-", "−")
+            st.caption(f"Best MI run for {best_model} (k = {mi_run.n_features:,}, by CV F1): {gap} pts test F1, "
+                       f"{mi_run[config.TRAIN_TIME]:.2f} s vs {all_run[config.TRAIN_TIME]:.2f} s training "
+                       f"with all features.")
 
         left, right = st.columns([3, 2], gap="large")
         with left, st.container(border=True):
             st.subheader("Performance by number of features")
-            metric = st.selectbox("Metric", metrics, format_func=metric_label) if metrics else None
-            if metric:
+            metric = st.selectbox("Metric", metrics, index=len(metrics) - 1, format_func=config.metric_label)
+            if metric and len(selected):
                 tips = lambda cols: [alt.Tooltip(c, format=config.METRIC_FMT) if c in metrics else c for c in cols]
-                ks = sorted(by_k.k.unique().tolist())
-                lines = alt.Chart(by_k).mark_line(point=True).encode(
-                    x=alt.X("k:Q", scale=alt.Scale(type="log", domain=[ks[0] / 1.4, ks[-1] * 1.4]),
+                tip_cols = ["model", "n_features", metric, config.TRAIN_TIME]
+                ks = sorted(selected.n_features.unique().tolist())
+                lines = alt.Chart(selected).mark_line(point=True).encode(
+                    x=alt.X("n_features:Q", scale=alt.Scale(type="log", domain=[ks[0] / 1.4, ks[-1] * 1.4]),
                             title="Selected features (k, log scale)",
                             axis=alt.Axis(values=ks, format=",d", grid=False)),
-                    y=alt.Y(f"{metric}:Q", scale=alt.Scale(zero=False), title=metric_label(metric),
+                    y=alt.Y(f"{metric}:Q", scale=alt.Scale(zero=False), title=config.metric_label(metric),
                             axis=alt.Axis(format=config.METRIC_FMT)),
                     color=alt.Color("model:N", title="Model", legend=alt.Legend(orient="bottom", labelLimit=0)),
-                    tooltip=tips(by_k.columns),
+                    tooltip=tips(tip_cols),
                 )
-                if len(baseline):
-                    lines += alt.Chart(baseline).mark_rule(
-                        strokeDash=[5, 4], strokeWidth=1.5).encode(
-                        y=f"{metric}:Q", color="model:N", tooltip=tips(baseline.columns))
-                    lines += alt.Chart(baseline).mark_text(align="right", dy=-8, fontSize=12).encode(
-                        x=alt.datum(ks[-1] * 1.4), y=f"{metric}:Q", color="model:N",
-                        text=alt.value("All features"))
+                if len(full):
+                    lines += alt.Chart(full).mark_rule(strokeDash=[5, 4], strokeWidth=1.5).encode(
+                        y=f"{metric}:Q", color="model:N", tooltip=tips(tip_cols))
                 st.altair_chart(lines.properties(height=320), width="stretch")
-                if len(baseline):
-                    st.caption("Dashed line: the same model trained on all features (no selection).")
+                st.caption("Scores on the held-out test set. Dashed lines: each model trained on all "
+                           f"{n_vocab:,} features (no selection), in the model's color.")
         with right, st.container(border=True):
             st.subheader("Confusion matrix")
             if config.CONFUSION_MATRIX.exists():
@@ -305,21 +310,26 @@ with tab_results:
                                                y=alt.Y("Actual:N", sort=names))
                 st.altair_chart(
                     (base.mark_rect(cornerRadius=4).encode(color=alt.Color(
-                        "count:Q", scale=alt.Scale(range=["#131824", "#5ab9fc"]), legend=None))
-                     + base.mark_text(fontSize=16, color="#e9edf3").encode(text="count:Q"))
+                        "count:Q", scale=alt.Scale(range=["#131824", "#5ab9fc"]), legend=None),
+                        tooltip=["Actual", "Predicted", alt.Tooltip("count:Q", format=",d")])
+                     + base.mark_text(fontSize=16, color="#e9edf3").encode(text=alt.Text("count:Q", format=",d")))
                     .properties(height=260), width="stretch")
+                st.caption(f"Selected model on the {sum(map(sum, cm['matrix'])):,} test reviews.")
             else:
-                st.caption("Comes from the model evaluation notebook (05).")
+                st.caption("Comes from notebook 06 (selected model on the test set).")
 
         with st.container(border=True):
             st.subheader("All experiments")
-            k_num = pd.to_numeric(results.k, errors="coerce")
-            table = results.assign(k=[f"{int(k):,}" if k == k and (not n_vocab or k < n_vocab) else "All features"
-                                      for k in k_num])
-            time_cols = [c for c in results.columns if "time" in c.lower()]
-            st.dataframe(table.style.format({**{m: f"{{:{config.METRIC_FMT}}}" for m in metrics},
-                                             **{c: "{:.3f}" for c in time_cols}}),
+            cv_cols = [c for c in results if c.startswith("cv_") and config.is_metric(c)]
+            columns = [c for c in ["model", "n_features", "params", *cv_cols, *metrics, config.TRAIN_TIME,
+                                   "is_best_by_cv"] if c in results]
+            table = results[columns].assign(n_features=results.n_features.map(fmt_features))
+            st.dataframe(table.style.format({**{m: f"{{:{config.METRIC_FMT}}}" for m in cv_cols + metrics},
+                                             config.TRAIN_TIME: "{:.2f}"}),
                          hide_index=True, width="stretch",
-                         column_config={"model": "Model", "k": "Features (k)",
-                                        **{m: metric_label(m) for m in metrics},
-                                        **{c: "Training time (s)" for c in time_cols}})
+                         column_config={"model": "Model", "n_features": "Features", "params": "Parameters",
+                                        **{m: config.metric_label(m) for m in cv_cols + metrics},
+                                        config.TRAIN_TIME: "Training time (s)",
+                                        "is_best_by_cv": st.column_config.CheckboxColumn("Selected by CV")})
+            st.caption("CV columns: 5-fold cross-validation on the training set (mean and standard deviation). "
+                       "Test columns: the held-out test set.")
