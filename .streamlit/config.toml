@@ -20,7 +20,8 @@ baseRadius = "0.6rem"
 showWidgetBorder = true
 dataframeHeaderBackgroundColor = "#131824"
 # Neutral series colors (e.g. one line per model): green/orange are reserved for sentiment direction.
-chartCategoricalColors = ["#5ab9fc", "#c9d1dc", "#8a94a6", "#3d7ea6"]
+# Ordered so the first three differ most in lightness (light blue, near-white, deep blue).
+chartCategoricalColors = ["#5ab9fc", "#c9d1dc", "#3d7ea6", "#8a94a6"]
 
 [browser]
 gatherUsageStats = false

@@ -3,11 +3,16 @@
 Run from the repo root:  streamlit run app.py   (set ARTIFACTS=dev for the stubs)
 """
 
+import ast
 import json
+from unittest import mock
 
 import altair as alt
 import pandas as pd
 import streamlit as st
+import wordcloud.wordcloud
+from PIL import ImageFont
+from wordcloud import WordCloud
 
 import config
 import inference
@@ -15,7 +20,33 @@ from patterns import is_filler, strength
 
 st.set_page_config(page_title="Sentiment Pattern Discovery", page_icon=":material/insights:", layout="wide")
 
+# Light CSS, only where the theme has no setting.
+st.markdown("""<style>
+/* Primary buttons: dark label on the light accent (the default white measures 2.15:1). */
+[data-testid^="stBaseButton-primary"] { color: #0a0d14; }
+/* Header: less empty space above the title, a title that fits two lines on a phone. */
+[data-testid="stMainBlockContainer"] { padding-top: 2.5rem; }
+[data-testid="stHeading"] h1 { font-size: 2.25rem; }
+/* Tabs are the main navigation: body size instead of 14 px. */
+[data-testid="stTab"] p { font-size: 1rem; }
+</style>""", unsafe_allow_html=True)
+
 DIRECTION_SCALE = alt.Scale(domain=["positive", "negative"], range=[config.POS_COLOR, config.NEG_COLOR])
+DIRECTION_COLOR = {"Positive": config.POS_COLOR, "Negative": config.NEG_COLOR}
+FONT = config.ROOT / "static" / "fonts" / "MonaSans-latin.woff2"
+
+# Original example reviews, written for this app (not from the dataset).
+EXAMPLES = {
+    "Positive": "A warm, funny film with a lead performance I'll remember for years. The script is sharp, "
+                "the pacing never drags, and the final scene earned every tear. One of the best things "
+                "I've watched this year.",
+    "Mixed": "The cinematography is gorgeous and the first hour is gripping, but the second half loses its "
+             "nerve. A strong cast is stuck with flat dialogue, and the twist is easy to guess. Worth "
+             "seeing once, not twice.",
+    "Negative": "Two hours I won't get back. The plot makes no sense, the jokes fall flat, and the acting is "
+                "wooden from start to finish. I kept checking my watch and hoping the ending would save "
+                "it. It didn't.",
+}
 
 
 @st.cache_resource(show_spinner="Loading model…")
@@ -40,36 +71,61 @@ def pending(what, source):
     st.info(f"**{what}** isn't available yet. It comes from {source}.", icon=":material/hourglass_empty:")
 
 
-def direction_bars(df, value, label, top):
-    """Horizontal bars, green for positive and orange for negative.
-
-    A fixed band height (Step) keeps every bar tall enough for its label, and
-    labelOverlap=False stops Vega from dropping labels it thinks collide.
-    """
-    rates = [alt.Tooltip(f"{c}:Q", title=t, format=config.PCT_FMT)
-             for c, t in (("p_pos", "In positive"), ("p_neg", "In negative")) if c in df]
-    return alt.Chart(df).mark_bar(cornerRadiusEnd=3).encode(
-        x=alt.X(f"{value}:Q", title=label, axis=alt.Axis(tickCount=5)),
-        y=alt.Y("term:N", sort=alt.EncodingSortField(value, order="descending" if top else "ascending"), title=None,
-                axis=alt.Axis(labelOverlap=False, labelSeparation=0, labelLimit=180, labelPadding=6)),
-        color=alt.Color("direction:N", scale=DIRECTION_SCALE, legend=None),
-        tooltip=[alt.Tooltip("term:N"), alt.Tooltip(f"{value}:Q", format=".4f"), *rates],
-    ).properties(height=alt.Step(26))
-
-
 def hide_filler(df, column, key):
     """'Hide filler terms' toggle (on by default). Display only: never touches features or the model."""
-    if not st.toggle("Hide filler terms", value=True, key=key,
-                     help="Hides stop words and bigrams made only of stop words. Negation and sentiment "
-                          "words (not, no, very, but…) always stay."):
-        return df
     filler = df[column].map(is_filler)
-    st.caption(f"{filler.sum():,} hidden. Display only: the model still uses every term.")
-    return df[~filler]
+    if st.toggle("Hide filler terms", value=True, key=key,
+                 help=f"Hides {filler.sum():,} stop words and phrases made only of stop words. Negation and "
+                      "sentiment words (not, no, very, but…) always stay. Display only: the model still "
+                      "uses every term."):
+        return df[~filler]
+    return df
 
 
 def direction_note():
     st.caption(":green[■] Positive  ·  :orange[■] Negative")
+
+
+class _MonaSemiBold:
+    """Stands in for PIL.ImageFont inside wordcloud, which opens its font by path at every size.
+
+    Mona Sans is a variable font whose default instance is ExtraLight; this sets SemiBold.
+    """
+    TransposedFont = ImageFont.TransposedFont
+
+    @staticmethod
+    def truetype(*args, **kwargs):
+        font = ImageFont.truetype(*args, **kwargs)
+        font.set_variation_by_name("SemiBold")
+        return font
+
+
+@st.cache_data(show_spinner="Drawing word clouds…")
+def _word_cloud(path, mtime, direction):
+    """Word cloud of the top patterns of one direction, sized by MI, in Mona Sans."""
+    patterns = pd.read_csv(path, **config.CSV_KW)
+    top = patterns[(patterns.direction == direction) & ~patterns.feature.map(is_filler)].head(60)
+    color = config.POS_COLOR if direction == "positive" else config.NEG_COLOR
+    cloud = WordCloud(font_path=str(FONT), width=1000, height=520, mode="RGBA", background_color=None,
+                      prefer_horizontal=1.0, min_font_size=26, max_words=60, margin=6,
+                      color_func=lambda *args, **kwargs: color,
+                      random_state=config.RANDOM_STATE)
+    # ponytail: patches the font loader for this one call; cached, so it runs once per file version.
+    with mock.patch.object(wordcloud.wordcloud, "ImageFont", _MonaSemiBold):
+        return cloud.generate_from_frequencies(dict(zip(top.feature, top.mi_score))).to_array()
+
+
+def params_text(params):
+    """"{'C': 1}" -> "C = 1". Anything unparseable is shown as stored."""
+    try:
+        return ", ".join(f"{k} = {v}" for k, v in ast.literal_eval(params).items())
+    except (ValueError, SyntaxError, AttributeError):
+        return params
+
+
+def use_example(name):
+    st.session_state.review = EXAMPLES[name]
+    st.session_state.result = inference.predict(bundle, EXAMPLES[name])
 
 
 try:
@@ -78,158 +134,154 @@ except Exception as error:  # show any load failure in the page instead of crash
     bundle, bundle_error = None, str(error)
 
 # Header
-st.title("Sentiment Pattern Discovery")
+st.title("Sentiment Pattern Discovery", anchor=False)
 st.caption("Which words and phrases mark a positive or a negative IMDb review, "
            "found with TF-IDF features and mutual information.")
 if config.IS_DEV:
     st.warning("Running on dev stub artifacts. Every number here is a wiring placeholder, not a result.",
                icon=":material/construction:")
 
-tab_predict, tab_words, tab_patterns, tab_results = st.tabs(
-    ["Predict", "Influential words", "Patterns explorer", "Model results"])
+tab_predict, tab_patterns, tab_results = st.tabs(["Predict", "Patterns explorer", "Model results"])
 
-# 1. Predict
+# 1. Predict, with the breakdown of what drove the prediction under the result
 with tab_predict:
     if bundle is None:
         st.error(f"The model couldn't be loaded. {bundle_error}", icon=":material/error:")
     else:
         left, right = st.columns([3, 2], gap="large")
-        with left, st.form("predict", border=False):
-            text = st.text_area("Movie review", height=240,
-                                placeholder="Paste or type a review, e.g. “The acting was wonderful but the plot dragged.”")
-            if st.form_submit_button("Analyze review", type="primary", icon=":material/search:"):
-                st.session_state.result = inference.predict(bundle, text)
+        with left:
+            with st.form("predict", border=False):
+                st.text_area("Movie review", height=200, key="review",
+                             placeholder="Paste or type a review, e.g. “The acting was wonderful but the plot dragged.”")
+                if st.form_submit_button("Analyze review", type="primary", icon=":material/search:"):
+                    st.session_state.result = inference.predict(bundle, st.session_state.review)
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.caption("Or try an example:", width="content")
+                for name in EXAMPLES:
+                    st.button(name, key=f"example_{name}", on_click=use_example, args=(name,))
 
         result = st.session_state.get("result")
         with right:
             if result is None:
-                st.info("Enter a review and select **Analyze review** to see its predicted sentiment.",
+                st.info("Enter a review and select **Analyze review**, or try one of the examples.",
                         icon=":material/edit_note:")
             elif result["status"] == "empty":
-                st.warning("Nothing is left after cleaning. Enter a review with some words in it.",
-                           icon=":material/text_fields:")
+                if st.session_state.get("review", "").strip():
+                    st.warning("No words are left after removing numbers, symbols and markup. "
+                               "Enter a review with some words in it.", icon=":material/text_fields:")
+                else:
+                    st.warning("Enter a review first.", icon=":material/text_fields:")
             elif result["status"] == "unknown":
                 st.warning("None of this review's words are in the model's vocabulary, "
                            "so there's nothing to base a prediction on.", icon=":material/help:")
             else:
+                positive = result["label"] == 1
                 label = config.LABELS[result["label"]]
-                st.badge(label, color="green" if result["label"] == 1 else "red",
-                         icon=":material/thumb_up:" if result["label"] == 1 else ":material/thumb_down:")
                 c1, c2 = st.columns(2)
-                c1.metric("Predicted sentiment", label, border=True)
+                with c1, st.container(border=True, height="stretch"):
+                    st.caption("Predicted sentiment")
+                    st.header(f":{'green' if positive else 'orange'}[{label}]", anchor=False,
+                              icon=":material/thumb_up:" if positive else ":material/thumb_down:")
                 if result["score_kind"] == "probability":
-                    c2.metric("Confidence", f"{result['score']:{config.PCT_FMT}}", border=True)
+                    c2.metric("Confidence", f"{result['score']:{config.PCT_FMT}}", border=True, height="stretch")
                 else:
-                    c2.metric("Decision score", f"{result['score']:+.2f}", border=True,
+                    c2.metric("Decision score", f"{result['score']:+.2f}", border=True, height="stretch",
                               help="Distance from the decision boundary. This model has no probabilities.")
-                st.metric("Known terms used", f"{result['n_terms']:,}", border=True,
-                          help="Model features (terms) found in this review after cleaning.")
-                if result["contributions"] is not None:
-                    terms = result["contributions"]
-                    if st.session_state.get("filler_words", True):  # same rule and toggle as Influential words
-                        terms = terms[~terms.term.map(is_filler)]
-                    with st.container(border=True):
-                        st.markdown("**Strongest terms in this review**")
-                        t1, t2 = st.columns(2)
-                        for col, side, color, title in (
-                                (t1, terms[terms.contribution > 0].nlargest(3, "contribution"), "green", "Toward positive"),
-                                (t2, terms[terms.contribution < 0].nsmallest(3, "contribution"), "orange", "Toward negative")):
-                            col.caption(title)
-                            col.markdown(" ".join(f":{color}-badge[{t}]" for t in side.term) or "—")
-                        st.caption("Full breakdown in the **Influential words** tab.")
+                    st.caption("Below 0 means negative, above 0 positive. The further from 0, the surer the model.")
+                st.caption(f"Based on {result['n_terms']:,} terms from the model's vocabulary found in this review.")
             if result and result.get("truncated"):
                 st.caption(f"Only the first {inference.MAX_CHARS:,} characters were analyzed.")
 
-# 2. Influential words
-with tab_words:
-    result = st.session_state.get("result")
-    if bundle is None:
-        st.error(f"The model couldn't be loaded. {bundle_error}", icon=":material/error:")
-    elif not result or result["status"] != "ok":
-        st.info("Analyze a review on the **Predict** tab to see which of its words drove the prediction.",
-                icon=":material/arrow_back:")
-    elif result["contributions"] is None:
-        st.info("This model type has no per-word weights, so contributions can't be shown.",
-                icon=":material/info:")
-    else:
-        contrib = result["contributions"].assign(
-            direction=lambda d: d["contribution"].gt(0).map({True: "positive", False: "negative"}))
-        s1, s2 = st.columns([3, 1], gap="large")
-        n = s1.slider("Words per side", 5, 20, 10)
-        with s2:
-            contrib = hide_filler(contrib, "term", "filler_words")
-        pos = contrib[contrib.contribution > 0].nlargest(n, "contribution")
-        neg = contrib[contrib.contribution < 0].nsmallest(n, "contribution")
-        with st.container(border=True):
-            st.subheader("What pushed the prediction")
-            direction_note()
-            # One chart, one x-scale: bar lengths compare directly across the two sides.
-            both = pd.concat([pos, neg])
-            zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#8a94a6").encode(x="x:Q")
-            st.altair_chart(direction_bars(both, "contribution", "Contribution (TF-IDF × weight)", True) + zero,
-                            width="stretch")
-            if pos.empty or neg.empty:
-                st.caption(f"No terms push toward {'positive' if pos.empty else 'negative'} in this review.")
-        with st.expander("All terms in this review"):
-            st.dataframe(contrib.drop(columns="direction"), hide_index=True, width="stretch")
+        if result and result["status"] == "ok":
+            if result["contributions"] is None:
+                st.info("This model type has no per-word weights, so contributions can't be shown.",
+                        icon=":material/info:")
+            else:
+                contrib = result["contributions"].assign(
+                    direction=lambda d: d["contribution"].gt(0).map({True: "positive", False: "negative"}))
+                with st.container(border=True):
+                    st.subheader("What pushed the prediction", anchor=False)
+                    s1, s2, _ = st.columns([2, 2, 3], gap="large", vertical_alignment="bottom")
+                    n = s1.slider("Words per side", 3, 15, 8)
+                    with s2:
+                        contrib = hide_filler(contrib, "term", "filler_words")
+                    pos = contrib[contrib.contribution > 0].nlargest(n, "contribution")
+                    neg = contrib[contrib.contribution < 0].nsmallest(n, "contribution")
+                    direction_note()
+                    # One chart, one x-scale: bar lengths compare directly across the two sides.
+                    both = pd.concat([pos, neg])
+                    bars = alt.Chart(both).mark_bar(cornerRadiusEnd=3).encode(
+                        x=alt.X("contribution:Q", title="← Pushes toward negative  ·  Pushes toward positive →",
+                                axis=alt.Axis(tickCount=5)),
+                        y=alt.Y("term:N", sort=alt.EncodingSortField("contribution", order="descending"), title=None,
+                                axis=alt.Axis(labelOverlap=False, labelSeparation=0, labelLimit=180, labelPadding=6)),
+                        color=alt.Color("direction:N", scale=DIRECTION_SCALE, legend=None),
+                        tooltip=[alt.Tooltip("term:N", title="Term"),
+                                 alt.Tooltip("contribution:Q", title="Contribution", format="+.3f")],
+                    ).properties(height=alt.Step(22))
+                    zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#8a94a6").encode(x="x:Q")
+                    st.altair_chart(bars + zero, width="stretch")
+                    if pos.empty or neg.empty:
+                        st.caption(f"No terms push toward {'positive' if pos.empty else 'negative'} in this review.")
+                with st.expander("All terms in this review"):
+                    st.dataframe(contrib.drop(columns="direction"), hide_index=True, width="stretch")
 
-# 3. Patterns explorer
+# 2. Patterns explorer
 with tab_patterns:
     if not config.PATTERNS.exists():
         pending("Discovered patterns", "notebook 06")
     else:
         patterns = read_csv(config.PATTERNS, terms=True)
-        f1, f2, f3, f4 = st.columns([1.25, 1.25, 1.5, 1], gap="medium")
-        direction = f1.segmented_control("Direction", ["All", "positive", "negative"], default="All")
-        ngram = f2.segmented_control("Type", ["All", "unigram", "bigram"], default="All")
-        top_n = f3.slider("Top N by mutual information", 10, 100, 25, step=5)
-        with f4:
+        # Two rows of two, so every option stays reachable at tablet width.
+        r1 = st.columns(2, gap="large")
+        direction = r1[0].segmented_control("Direction", ["All", "Positive", "Negative"], default="All")
+        ngram = r1[1].segmented_control("Type", ["All", "Words", "Phrases"], default="All",
+                                        help="Words are single terms; phrases are two-word terms (bigrams).")
+        r2 = st.columns(2, gap="large", vertical_alignment="bottom")
+        top_n = r2[0].slider("Top N by mutual information", 10, 100, 25, step=5)
+        with r2[1]:
             view = hide_filler(patterns, "feature", "filler_patterns")
         if direction and direction != "All":
-            view = view[view.direction == direction]
+            view = view[view.direction == direction.lower()]
         if ngram and ngram != "All":
-            view = view[view.ngram == ngram]
+            view = view[view.ngram == {"Words": "unigram", "Phrases": "bigram"}[ngram]]
         view = view.head(top_n)
 
-        left, right = st.columns([2, 3], gap="large")
-        with left, st.container(border=True):
-            st.subheader("Top patterns")
-            direction_note()
-            st.altair_chart(direction_bars(view.rename(columns={"feature": "term"}), "mi_score",
-                                           "Mutual information", True), width="stretch")
-        with right, st.container(border=True):
-            st.subheader("Pattern table")
-            # Type is left out: the filter above sets it and bigrams contain a space.
+        with st.container(border=True):
+            st.subheader("Discovered patterns", anchor=False)
             table = view[["feature", "direction", "mi_score", "p_pos", "p_neg"]].assign(
+                direction=lambda d: d.direction.str.capitalize(),
                 strength=lambda d: strength(d.p_pos, d.p_neg))
             st.dataframe(
-                table.style.format({"mi_score": "{:.4f}", "p_pos": f"{{:{config.PCT_FMT}}}",
-                                    "p_neg": f"{{:{config.PCT_FMT}}}", "strength": "×{:.1f}"}),
+                table.style
+                .format({"mi_score": "{:.4f}", "p_pos": f"{{:{config.PCT_FMT}}}",
+                         "p_neg": f"{{:{config.PCT_FMT}}}", "strength": "×{:.1f}"})
+                .map(lambda v: f"color: {DIRECTION_COLOR.get(v, 'inherit')}", subset=["direction"]),
                 hide_index=True, width="stretch", height=35 * (min(len(table), 25) + 1) + 3,
                 column_config={
-                    "feature": st.column_config.TextColumn("Term", width=130),
-                    "direction": st.column_config.TextColumn("Direction", width=85),
-                    "mi_score": st.column_config.NumberColumn("MI", width=70),
-                    "p_pos": st.column_config.NumberColumn("In positive", width=90,
+                    "feature": st.column_config.TextColumn("Term"),
+                    "direction": st.column_config.TextColumn("Direction"),
+                    "mi_score": st.column_config.NumberColumn(
+                        "MI", help="Mutual information: how much knowing whether a review contains the term "
+                                   "tells about its sentiment (nats, training set)"),
+                    "p_pos": st.column_config.NumberColumn("In positive",
                                                            help="Share of positive training reviews containing the term"),
-                    "p_neg": st.column_config.NumberColumn("In negative", width=90,
+                    "p_neg": st.column_config.NumberColumn("In negative",
                                                            help="Share of negative training reviews containing the term"),
                     "strength": st.column_config.NumberColumn(
-                        "Strength", width=80, help="How many times more often the term appears in its own "
-                                                   "direction: the larger of In positive / In negative and its inverse"),
+                        "Strength", help="How many times more often the term appears in its own "
+                                         "direction: the larger of In positive / In negative and its inverse"),
                 })
 
-        st.subheader("Word clouds")
+        st.subheader("Word clouds", anchor=False)
+        st.caption("The 60 strongest terms of each direction, sized by mutual information. Filler terms hidden.")
         w1, w2 = st.columns(2, gap="large")
-        for col, name, title in ((w1, "wordcloud_positive.png", "Positive"), (w2, "wordcloud_negative.png", "Negative")):
+        for col, direction, color, icon in ((w1, "positive", "green", "thumb_up"), (w2, "negative", "orange", "thumb_down")):
             with col, st.container(border=True):
-                path = config.FIGURES_DIR / name
-                if path.exists():
-                    st.image(str(path), caption=None)
-                else:
-                    st.caption(f"{title} word cloud comes from notebook 06.")
+                st.markdown(f"**:{color}[:material/{icon}: {direction.capitalize()}]**")
+                st.image(_word_cloud(str(config.PATTERNS), config.PATTERNS.stat().st_mtime, direction))
 
-# 4. Model results
+# 3. Model results
 with tab_results:
     best = bundle.best_config if bundle else {}
     if not config.EXPERIMENT_RESULTS.exists():
@@ -272,35 +324,37 @@ with tab_results:
         if len(model_mi) and len(model_full) and "cv_f1_mean" in model_mi:
             mi_run, all_run = model_mi.loc[model_mi.cv_f1_mean.idxmax()], model_full.iloc[0]
             gap = f"{(mi_run.test_f1 - all_run.test_f1) * 100:+.2f}".replace("-", "−")
-            st.caption(f"Best MI run for {best_model} (k = {mi_run.n_features:,}, by CV F1): {gap} pts test F1, "
-                       f"{mi_run[config.TRAIN_TIME]:.2f} s vs {all_run[config.TRAIN_TIME]:.2f} s training "
-                       f"with all features.")
+            with st.container(border=True):
+                st.markdown(
+                    f":material/insights: **Feature selection:** {best_model}'s best MI run (k = {mi_run.n_features:,}, "
+                    f"by CV F1) scores **{gap} pts** test F1 vs all features and trains in "
+                    f"**{mi_run[config.TRAIN_TIME]:.2f} s** instead of {all_run[config.TRAIN_TIME]:.2f} s.")
 
         left, right = st.columns([3, 2], gap="large")
-        with left, st.container(border=True):
-            st.subheader("Performance by number of features")
+        with left, st.container(border=True, height="stretch"):
+            st.subheader("Performance by number of features", anchor=False)
             metric = st.selectbox("Metric", metrics, index=len(metrics) - 1, format_func=config.metric_label)
-            if metric and len(selected):
-                tips = lambda cols: [alt.Tooltip(c, format=config.METRIC_FMT) if c in metrics else c for c in cols]
-                tip_cols = ["model", "n_features", metric, config.TRAIN_TIME]
-                ks = sorted(selected.n_features.unique().tolist())
-                lines = alt.Chart(selected).mark_line(point=True).encode(
+            if metric and len(results):
+                # The all-features run is the last point of each line, on an "All" tick.
+                ks = sorted(results.n_features.unique().tolist())
+                lines = alt.Chart(results).mark_line(point=alt.OverlayMarkDef(size=60, filled=True)).encode(
                     x=alt.X("n_features:Q", scale=alt.Scale(type="log", domain=[ks[0] / 1.4, ks[-1] * 1.4]),
-                            title="Selected features (k, log scale)",
-                            axis=alt.Axis(values=ks, format=",d", grid=False)),
+                            title="Features (k, log scale)",
+                            axis=alt.Axis(values=ks, grid=False,
+                                          labelExpr=f"datum.value >= {n_vocab} ? 'All' : format(datum.value, ',d')")),
                     y=alt.Y(f"{metric}:Q", scale=alt.Scale(zero=False), title=config.metric_label(metric),
-                            axis=alt.Axis(format=config.METRIC_FMT)),
-                    color=alt.Color("model:N", title="Model", legend=alt.Legend(orient="bottom", labelLimit=0)),
-                    tooltip=tips(tip_cols),
+                            axis=alt.Axis(format=".0%", tickCount=5)),
+                    color=alt.Color("model:N", title=None, legend=alt.Legend(orient="top", labelLimit=0)),
+                    shape=alt.Shape("model:N", legend=None),
+                    tooltip=[alt.Tooltip("model:N", title="Model"),
+                             alt.Tooltip("n_features:Q", title="Features", format=",d"),
+                             alt.Tooltip(f"{metric}:Q", title=config.metric_label(metric), format=config.METRIC_FMT),
+                             alt.Tooltip(f"{config.TRAIN_TIME}:Q", title="Training time (s)", format=".2f")],
                 )
-                if len(full):
-                    lines += alt.Chart(full).mark_rule(strokeDash=[5, 4], strokeWidth=1.5).encode(
-                        y=f"{metric}:Q", color="model:N", tooltip=tips(tip_cols))
-                st.altair_chart(lines.properties(height=320), width="stretch")
-                st.caption("Scores on the held-out test set. Dashed lines: each model trained on all "
-                           f"{n_vocab:,} features (no selection), in the model's color.")
-        with right, st.container(border=True):
-            st.subheader("Confusion matrix")
+                st.altair_chart(lines.properties(height=300), width="stretch")
+                st.caption(f"Held-out test set. “All” is each model on all {n_vocab:,} features (no selection).")
+        with right, st.container(border=True, height="stretch"):
+            st.subheader("Confusion matrix", anchor=False)
             if config.CONFUSION_MATRIX.exists():
                 cm = json.loads(config.CONFUSION_MATRIX.read_text(encoding="utf-8"))
                 names = [config.LABELS[label] for label in cm["labels"]]
@@ -308,28 +362,45 @@ with tab_results:
                                       for i, row in enumerate(cm["matrix"]) for j, v in enumerate(row)])
                 base = alt.Chart(cells).encode(x=alt.X("Predicted:N", sort=names, axis=alt.Axis(labelAngle=0)),
                                                y=alt.Y("Actual:N", sort=names))
+                # Dark text on the bright cells, light text on the dark ones (both above 4.5:1).
+                bright = alt.datum.count > max(map(max, cm["matrix"])) / 2
                 st.altair_chart(
                     (base.mark_rect(cornerRadius=4).encode(color=alt.Color(
                         "count:Q", scale=alt.Scale(range=["#131824", "#5ab9fc"]), legend=None),
                         tooltip=["Actual", "Predicted", alt.Tooltip("count:Q", format=",d")])
-                     + base.mark_text(fontSize=16, color="#e9edf3").encode(text=alt.Text("count:Q", format=",d")))
-                    .properties(height=260), width="stretch")
+                     + base.mark_text(fontSize=16, fontWeight=500).encode(
+                         text=alt.Text("count:Q", format=",d"),
+                         color=alt.condition(bright, alt.value("#0a0d14"), alt.value("#e9edf3"))))
+                    .properties(height=300), width="stretch")
                 st.caption(f"Selected model on the {sum(map(sum, cm['matrix'])):,} test reviews.")
             else:
                 st.caption("Comes from notebook 06 (selected model on the test set).")
 
         with st.container(border=True):
-            st.subheader("All experiments")
-            cv_cols = [c for c in results if c.startswith("cv_") and config.is_metric(c)]
-            columns = [c for c in ["model", "n_features", "params", *cv_cols, *metrics, config.TRAIN_TIME,
-                                   "is_best_by_cv"] if c in results]
-            table = results[columns].assign(n_features=results.n_features.map(fmt_features))
-            st.dataframe(table.style.format({**{m: f"{{:{config.METRIC_FMT}}}" for m in cv_cols + metrics},
-                                             config.TRAIN_TIME: "{:.2f}"}),
-                         hide_index=True, width="stretch",
-                         column_config={"model": "Model", "n_features": "Features", "params": "Parameters",
-                                        **{m: config.metric_label(m) for m in cv_cols + metrics},
-                                        config.TRAIN_TIME: "Training time (s)",
-                                        "is_best_by_cv": st.column_config.CheckboxColumn("Selected by CV")})
-            st.caption("CV columns: 5-fold cross-validation on the training set (mean and standard deviation). "
-                       "Test columns: the held-out test set.")
+            st.subheader("All experiments", anchor=False)
+            table = pd.DataFrame({
+                "Model": results.model,
+                "Features": results.n_features.map(fmt_features),
+                "Parameters": results.params.map(params_text),
+                "Test F1": results.test_f1,
+                "Test accuracy": results.test_accuracy,
+                "CV F1": [f"{m:.2%} ± {s * 100:.2f}" for m, s in zip(results.cv_f1_mean, results.cv_f1_std)],
+                "Training time (s)": results[config.TRAIN_TIME],
+                "Selected by CV": results.is_best_by_cv,
+            })
+            st.dataframe(table.style.format({"Test F1": f"{{:{config.METRIC_FMT}}}",
+                                             "Test accuracy": f"{{:{config.METRIC_FMT}}}",
+                                             "Training time (s)": "{:.2f}"}),
+                         hide_index=True, width="stretch", height=35 * (len(table) + 1) + 3,
+                         column_config={
+                             "CV F1": st.column_config.TextColumn(
+                                 "CV F1", help="5-fold cross-validation on the training set: mean ± standard "
+                                               "deviation in points"),
+                             "Selected by CV": st.column_config.CheckboxColumn("Selected by CV")})
+            with st.expander("Cross-validation detail"):
+                cv_cols = [c for c in results if c.startswith("cv_") and config.is_metric(c)]
+                cv = results[["model", "n_features", *cv_cols]].assign(n_features=results.n_features.map(fmt_features))
+                st.dataframe(cv.style.format({c: f"{{:{config.METRIC_FMT}}}" for c in cv_cols}),
+                             hide_index=True, width="stretch",
+                             column_config={"model": "Model", "n_features": "Features",
+                                            **{c: config.metric_label(c) for c in cv_cols}})
