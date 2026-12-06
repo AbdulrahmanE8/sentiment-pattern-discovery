@@ -110,7 +110,7 @@ def _word_cloud(path, mtime, direction):
                       prefer_horizontal=1.0, min_font_size=26, max_words=60, margin=6,
                       color_func=lambda *args, **kwargs: color,
                       random_state=config.RANDOM_STATE)
-    # ponytail: patches the font loader for this one call; cached, so it runs once per file version.
+    # The patch only lasts for this call, and the result is cached, so it runs once per patterns file.
     with mock.patch.object(wordcloud.wordcloud, "ImageFont", _MonaSemiBold):
         return cloud.generate_from_frequencies(dict(zip(top.feature, top.mi_score))).to_array()
 
