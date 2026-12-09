@@ -4,7 +4,7 @@ Discover sentiment-related words and phrases in IMDb reviews using TF-IDF and mu
 
 **Dataset:** Stanford Large Movie Review Dataset, 50,000 labeled reviews.
 
-**Models planned:** Logistic Regression, Multinomial Naive Bayes, and Linear SVM.
+**Models:** Logistic Regression, Multinomial Naive Bayes, and Linear SVM.
 
 ## Pipeline
 
@@ -26,15 +26,30 @@ Mutual information measures association, not whether a word is positive or negat
 | 4 | Modeling and evaluation | `04_model_training.ipynb`, `05_model_evaluation.ipynb`, models and results |
 | 5 | Pattern discovery and application | `06_pattern_discovery.ipynb`, app, report and presentation |
 
-Stages 1 (preprocessing), 2 (TF-IDF) and 3 (Mutual Information) are complete. Later notebooks and `app.py` are in progress.
+All five stages have their notebooks and outputs on `main`, and the Streamlit app runs on the final artifacts. The final report and presentation are in progress (`docs/report_outline.md`).
+
+| Stage | Owner | Status |
+| --- | --- | --- |
+| 1. Preprocessing | Abdelrahman Ehab | Complete |
+| 2. TF-IDF | Ahmad Ehab | Complete |
+| 3. Mutual Information | Hussein Elhaddad | Complete; explained in `docs/Stage3_Mutual_Information_Explained.pdf` |
+| 4. Models and evaluation | Ahmed Hany | Notebooks 04 and 05 and their results added |
+| 5. Pattern discovery and app | Mohamed Hassan | Notebook 06 and the app complete; report in progress |
 
 ## Repository structure
 
 ```text
-DM-Project/
+sentiment-pattern-discovery/
 ├── 01_data_preprocessing.ipynb  # stage 1: preprocessing
 ├── 02_tfidf.ipynb               # stage 2: TF-IDF feature extraction
 ├── 03_mutual_information.ipynb  # stage 3: MI scoring, feature selection, leakage review
+├── 04_model_training.ipynb      # stage 4: cross-validated model comparison, best model
+├── 05_model_evaluation.ipynb    # stage 4: test-set evaluation and comparison figures
+├── 06_pattern_discovery.ipynb   # stage 5: sentiment patterns and figures
+├── app.py                       # stage 5: Streamlit app
+├── inference.py                 # loads best_model.pkl and predicts raw text
+├── patterns.py                  # pattern helpers used by the app
+├── config.py                    # shared paths and settings for the app and notebook 06
 ├── README.md
 ├── requirements.txt
 ├── src/
@@ -42,14 +57,16 @@ DM-Project/
 │   ├── tfidf.py                 # shared TF-IDF settings, CV sweep, artifact export
 │   ├── mutual_info.py           # MI scores, ranking, reduced matrices, fold experiment
 │   └── mi_selector.py           # MISelector transformer and leakage-free pipeline
-├── tests/                       # preprocessing, TF-IDF and MI tests
+├── tests/                       # preprocessing, TF-IDF, MI and app tests
+├── scripts/                     # dev_stub_pipeline.py: placeholder artifacts for app development only
 ├── data/
 │   ├── raw/                     # downloaded locally; ignored by Git
 │   ├── processed/               # shared .csv.gz train/test splits
 │   └── features/                # TF-IDF matrices, labels, feature names; MI outputs
-├── models/                      # fitted vectorizer and later components
-├── outputs/                     # EDA and TF-IDF figures, configs, experiment results
-└── docs/                        # final report and slides
+├── models/                      # tfidf_vectorizer.pkl, best_model.pkl
+├── outputs/                     # results CSV/JSON files, figures/, classification_reports/, confusion_matrices/
+├── static/, .streamlit/         # app fonts and theme
+└── docs/                        # stage 3 guide, report outline, app screenshot
 ```
 
 Run the tests from the repository root with `python -m unittest discover tests`.
@@ -59,8 +76,8 @@ Run the tests from the repository root with `python -m unittest discover tests`.
 Use Python 3.12 or newer. The current dependencies are pinned to versions verified in the existing workspace with Python 3.14.7; install Jupyter or the VS Code Jupyter extension separately.
 
 ```bash
-git clone <repository-url>
-cd DM-Project
+git clone https://github.com/AbdulrahmanE8/sentiment-pattern-discovery.git
+cd sentiment-pattern-discovery
 python -m venv .venv
 # Windows: .venv\Scripts\activate
 # macOS/Linux: source .venv/bin/activate
@@ -142,6 +159,22 @@ Every TF-IDF feature is scored by the Mutual Information between its presence in
 - With a fixed linear SVM and correct cross-validation, MI beats selecting the most frequent terms at every size (+11 points at k = 100, +1.1 at k = 5,000). The top 5,000 features (2.3% of the vocabulary) reach 90.4% against 91.3% with all features.
 - **Selecting features before cross-validation inflates the scores** by up to about 1 point for large k. To choose k and the model, cross-validate `src.mi_selector.make_pipeline(classifier, k)` on the training text so the vectorizer and selector are refitted in every fold; use the saved matrices only for the final fit and the test evaluation.
 
+### Model results (stage 4)
+
+**`04_model_training.ipynb`** cross-validates the three classifiers (5-fold stratified, training set only) on the full TF-IDF matrix and on the MI top 100, 500, 1,000 and 5,000 features, with a small hyperparameter grid for each (`C` for logistic regression and linear SVM, `alpha` for Naive Bayes). It refits the best configuration of each model and feature set on the whole training set, records training times, and saves the configuration with the highest cross-validated F1 as `models/best_model.pkl`. **`05_model_evaluation.ipynb`** evaluates these configurations on the test set and writes `outputs/experiment_results.csv`, the classification reports, the confusion matrices and the comparison figures.
+
+Cross-validated F1 (%) of the best configuration per model and feature set, from `outputs/final_configs.csv`:
+
+| Model | Top 100 | Top 500 | Top 1,000 | Top 5,000 | All 219,962 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linear SVM | 83.15 | 87.57 | 89.04 | 90.93 | **91.41** |
+| Logistic Regression | 83.01 | 87.48 | 88.97 | 90.88 | 91.32 |
+| Multinomial Naive Bayes | 82.36 | 87.02 | 88.31 | 89.93 | 88.98 |
+
+The selected model is the **linear SVM (C = 1) on all TF-IDF features**. On the 9,916 test reviews it reaches 91.74% accuracy, 91.33% precision, 92.30% recall and 91.82% F1; 819 reviews are misclassified (436 negative reviews predicted positive, 383 positive reviews predicted negative).
+
+In notebook 04 the MI feature sets were selected on the whole training set before cross-validation, so their cross-validated scores are slightly optimistic (by up to about 0.4 points at k = 5,000, as measured in stage 3); the notebook notes this. Every MI configuration scores below all features for every model except Naive Bayes, which does best with the top 5,000.
+
 ### Pattern discovery and app (stage 5)
 
 **`06_pattern_discovery.ipynb`** finds the words and phrases that signal sentiment. For each term it checks how often the term appears in positive and in negative training reviews, labels it positive or negative from that, and ranks the terms by their MI score. It saves the result to `outputs/patterns.csv` and the figures to `outputs/figures/` (top patterns, word clouds, model performance and training time). It also scores the saved best model on the test set for the confusion matrix (evaluation only, nothing is fitted).
@@ -193,7 +226,7 @@ To rerun notebook 06, install Jupyter (see above), open it from the repository r
 - The requested random 80/20 split does not preserve the official benchmark's movie-level separation. Related reviews may occur in both sets, and scores may overestimate performance on unseen movies.
 - Removing punctuation and digits loses emphasis, emoticons, and numeric ratings. Stop-word filtering can also discard useful words or create artificial bigrams.
 - The original split was combined and deduplicated before the new split; `orig_split` must not be used as a predictive feature and does not recreate the untouched benchmark.
-- No claims about model accuracy or the best feature count can be made until those experiments are completed.
+- With these linear models, MI selection trades a little accuracy for a much smaller feature set; it did not improve on all features for the selected model.
 
 ## Source
 
